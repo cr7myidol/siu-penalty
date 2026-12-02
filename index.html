@@ -43,7 +43,7 @@ const TEXT = {
               '3. Press and hold the long colour bar at the bottom. Let go when the marker is in the GREEN part. Too little is slow and easy to save. Too much flies over the goal.',
               '4. You get 5 kicks. Score 3 or more and you go to the next stage. The keeper gets better every stage.',
               'POWER: your next kick is twice as fast. 3 BALLS: three balls fly at once, two of them to random spots. You have 3 of each for the whole game.',
-              'PANENKA: kicks right away with a slow chip to the middle. It goes in if the keeper dives, and he catches it if he stays.',
+              'PANENKA: kicks right away with a slow chip to the middle. It goes in if the keeper dives, and he catches it if he stays. He falls for it less each time you use it.',
               'Score all 5 in a stage for a bonus scene.']},
   ko: {stage: '스테이지', hud: (g, n, b) => '골 ' + g + ' · 필요 ' + n + ' · 최고 스테이지 ' + b, power: '파워', triple: '공 3개', panenka: '파넨카',
        aim: '1 · 골대에서 찰 곳을 누르세요', tap: '2 · 공에서 찰 지점을 누르세요', hold: '3 · 게이지를 누르고 있으세요', release: '떼면 슛!',
@@ -58,7 +58,7 @@ const TEXT = {
               '3. 맨 아래 긴 색깔 막대를 꾹 누르고 있다가, 표시가 초록색에 왔을 때 손을 떼세요. 너무 약하면 느려서 막히고, 너무 세면 골대 위로 날아가요.',
               '4. 5번 찰 수 있어요. 3골 이상 넣으면 다음 스테이지로 가요. 스테이지가 오를수록 키퍼가 잘 막아요.',
               '파워: 다음 슛이 2배 빨라져요. 공 3개: 공 3개가 한꺼번에 날아가요(2개는 아무 데나). 게임 한 판에 3개씩 있어요.',
-              '파넨카: 누르면 바로 가운데로 살짝 띄워 차요. 키퍼가 옆으로 뛰면 골, 가만히 서 있으면 잡혀요.',
+              '파넨카: 누르면 바로 가운데로 살짝 띄워 차요. 키퍼가 옆으로 뛰면 골, 가만히 서 있으면 잡혀요. 쓸수록 키퍼가 덜 속아요.',
               '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.']},
 };
 let lang = 'en'; try { lang = localStorage.getItem('siuLang') || ((navigator.language || '').startsWith('ko') ? 'ko' : 'en'); } catch (e) {}
@@ -151,9 +151,10 @@ function keeper(b, stage, rnd = Math.random) {
   return {mode, reach, d, pSave, saved: rnd() < pSave, kx, ky: mode === 'wrong' ? 0.6 : b.y};
 }
 // Panenka: a slow chip down the middle. It only works if he commits to a dive, and better keepers wait more often.
-const panenkaDive = stage => Math.max(0.4, 0.75 - 0.05 * (stage - 1));
-function keeperVsPanenka(b, stage, rnd = Math.random) {
-  const dives = rnd() < panenkaDive(stage), side = rnd() < 0.5 ? -1 : 1;
+// He also learns: every Panenka already tried this game makes him wait more.
+const panenkaDive = (stage, used = 0) => Math.max(0.1, 0.5 - 0.05 * (stage - 1) - 0.12 * used);
+function keeperVsPanenka(b, stage, rnd = Math.random, used = 0) {
+  const dives = rnd() < panenkaDive(stage, used), side = rnd() < 0.5 ? -1 : 1;
   return {mode: dives ? 'wrong' : 'read', reach: 0, d: 0, pSave: dives ? 0 : 1, saved: !dives, kx: dives ? side * 2.4 : b.x, ky: dives ? 0.6 : b.y};
 }
 
@@ -169,7 +170,7 @@ function keeperVsPanenka(b, stage, rnd = Math.random) {
   console.assert(!keeper(corner, 1, first).saved && keeper(mid, 1, first).saved && !keeper(mid, 1, () => 0.99).saved, 'keeper reach');
   const body = keeper({x: 0.2, y: 1.1, T: clean.T}, 1, first).pSave, hands = keeper(mid, 1, first).pSave;
   console.assert(body > 0.9 && hands < body && hands >= 0.25, 'a ball at his hands is saved less often than one at his body');
-  console.assert(keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0).saved === false && keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0.99).saved === true && panenkaDive(9) < panenkaDive(1), 'panenka');
+  console.assert(keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0).saved === false && keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0.99).saved === true && panenkaDive(9) < panenkaDive(1) && panenkaDive(1, 2) < panenkaDive(1) && panenkaDive(9, 9) >= 0.1, 'panenka');
   console.assert(keeper({...corner, T: 0.75}, 1, first).saved, 'slow shot to the corner gets saved');
   const fast = fly(launch(t, c0, 0.7, zero, 2));
   console.assert(fast.T < clean.T * 0.6 && Math.abs(fast.x - 2) < 0.3 && Math.abs(fast.y - 1.2) < 0.3, 'x2 power halves the flight time and stays on target');
@@ -178,7 +179,7 @@ function keeperVsPanenka(b, stage, rnd = Math.random) {
 
 let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (e) {}
 // Items last for the whole game: they carry over between stages and only refill on a restart.
-let items = {power: 3, triple: 3};
+let items = {power: 3, triple: 3}, panenkaUsed = 0;
 const ITEM_BTN = {panenka: {x: 10, y: 412, w: 104, h: 34, free: true}, power: {x: 10, y: 452, w: 104, h: 34}, triple: {x: 10, y: 492, w: 104, h: 34}};
 function startStage(stage) { state = {use: {power: false, triple: false}, phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
 // Stage intro clips: a YouTube video (embedded player, not a copy) shown before the stage starts. Skippable.
@@ -201,7 +202,7 @@ function showIntro(videoId, done) {
   skip.addEventListener('click', close);
   wrap.append(frame, skip); document.body.append(wrap);
 }
-const reset = () => { items = {power: 3, triple: 3}; startStage(1); };
+const reset = () => { items = {power: 3, triple: 3}; panenkaUsed = 0; startStage(1); };
 const gauge = now => state.charging ? Math.min(1, Math.max(0, (now - t0) / level(state.stage).fillMs)) : 0;   // fills while the pointer is held
 const SLOW = 1;                                                 // playback speed factor: 1 = real time
 
@@ -230,7 +231,7 @@ function click(px, py, now) {
 function panenka(now) {
   const s = state, aim = {x: (Math.random() - 0.5) * 0.6, y: 1.5};
   const b = fly(launch(aim, {x: 0, y: 0.7}, 0.7, Math.random, 12 / V_REF)), res = outcome(b);   // struck underneath so it floats in at chest height
-  const k = keeperVsPanenka(b, s.stage), saved = res === 'ON' && k.saved, goal = res === 'ON' && !saved;
+  const k = keeperVsPanenka(b, s.stage, Math.random, panenkaUsed++), saved = res === 'ON' && k.saved, goal = res === 'ON' && !saved;
   s.target = {x: 240 + aim.x * MX, y: GOAL.y + GOAL.h - aim.y * MY}; s.contact = {x: 0, y: 0.9}; s.charging = false;
   s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res};
   s.phase = 'fly'; t0 = now;
