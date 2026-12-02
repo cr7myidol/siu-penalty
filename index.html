@@ -101,7 +101,30 @@ const SFX = {ctx: null, crowd: null,
     const u = new SpeechSynthesisUtterance(text); u.lang = o.lang || (lang === 'ko' ? 'ko-KR' : 'en-GB'); u.rate = o.rate || 1.15; u.pitch = o.pitch || 1; u.volume = o.volume || 1;
     if (o.cut) speechSynthesis.cancel(); speechSynthesis.speak(u);
   },
-  setMuted(m) { muted = m; try { localStorage.setItem('siuMuted', m ? '1' : '0'); } catch (e) {} if (this.out) this.out.gain.value = m ? 0 : 1; if (m && typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); },
+  setMuted(m) { muted = m; try { localStorage.setItem('siuMuted', m ? '1' : '0'); } catch (e) {} if (this.out) this.out.gain.value = m ? 0 : 1; if (m && typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); if (m) SHOUT.stop(); },
+};
+// The real shout is streamed from YouTube in a hidden player (nothing is copied into this repo). If it does not
+// start in time the speech voice shouts instead.
+const SIU_CLIP = {id: 'Ib0K3BS4680', start: 0, length: 5};
+const SHOUT = {frame: null, playing: false,
+  send(func, args = []) { if (this.frame && this.frame.contentWindow) this.frame.contentWindow.postMessage(JSON.stringify({event: 'command', func, args}), 'https://www.youtube.com'); },
+  load() {
+    if (this.frame || typeof document.createElement !== 'function') return;
+    const f = this.frame = document.createElement('iframe');
+    f.allow = 'autoplay; encrypted-media'; f.setAttribute('aria-hidden', 'true'); f.tabIndex = -1;
+    f.style.cssText = 'position:fixed;left:0;bottom:0;width:200px;height:113px;opacity:0.01;pointer-events:none;border:0';
+    f.src = 'https://www.youtube.com/embed/' + SIU_CLIP.id + '?enablejsapi=1&playsinline=1&controls=0&rel=0&start=' + SIU_CLIP.start;
+    f.addEventListener('load', () => f.contentWindow.postMessage(JSON.stringify({event: 'listening', id: 2, channel: 'widget'}), 'https://www.youtube.com'));
+    window.addEventListener('message', e => { if (e.origin !== 'https://www.youtube.com' || e.source !== f.contentWindow) return; try { const d = JSON.parse(e.data); if (d.event === 'infoDelivery' && d.info && 'playerState' in d.info) this.playing = d.info.playerState === 1; } catch (_) {} });
+    document.body.appendChild(f);
+  },
+  play() {
+    if (muted) return;
+    this.playing = false; this.send('unMute'); this.send('setVolume', [100]); this.send('seekTo', [SIU_CLIP.start, true]); this.send('playVideo');
+    setTimeout(() => { if (!this.playing) SFX.say('Siuuuuuuu!', {lang: 'es-ES', rate: 0.75, pitch: 0.6, cut: true}); }, 1200);
+    setTimeout(() => this.send('pauseVideo'), SIU_CLIP.length * 1000 + 600);
+  },
+  stop() { this.send('pauseVideo'); },
 };
 const pickOne = list => list[Math.floor(Math.random() * list.length)];
 const CALLS = {
@@ -184,7 +207,7 @@ const level = stage => ({
   read: Math.min(0.85, 0.42 + 0.07 * (stage - 1)),
   react: Math.max(0.2, 0.26 - 0.01 * (stage - 1)),   // mean time to see the ball's direction and start moving (human visual reaction, s)
   speed: Math.min(7.6, 6.6 + 0.15 * (stage - 1)),      // top speed of his hands through a dive (m/s)
-  fillMs: 1100 / (1 + 0.12 * (stage - 1)),             // hold time for a full gauge
+  fillMs: 1200 / (1 + 0.16 * (stage - 1)),             // time for the gauge to sweep once; shorter each stage
   guessRate: 0.55,
   jump: Math.max(-0.15, 0.08 - 0.035 * (stage - 1)),    // when a guessing keeper sets off, relative to the kick: early stages late, later stages before the ball is struck                                     // how often he picks a side before the kick instead of watching the ball
 });
@@ -320,7 +343,13 @@ function showIntro(videoId, done) {
   wrap.append(frame, skip); document.body.append(wrap);
 }
 const reset = () => { items = {...START_ITEMS}; panenkaUsed = 0; startStage(1); };
-const gauge = now => state.charging ? Math.min(1, Math.max(0, (now - t0) / level(state.stage).fillMs)) : 0;   // fills while the pointer is held
+// Fills while the pointer is held. Past the top it comes back down and keeps sweeping, so holding too long is not a free full-power shot.
+const gauge = now => { if (!state.charging) return 0; const m = Math.max(0, (now - t0) / level(state.stage).fillMs) % 2; return m <= 1 ? m : 2 - m; };
+let buzzAt = 0;
+function buzz(now) {                                            // phone vibration while the gauge is past the green zone
+  if (now - buzzAt < 90) return; buzzAt = now;
+  try { if (navigator.vibrate) navigator.vibrate(45); } catch (e) {}
+}
 const SLOW = 1;                                                 // playback speed factor: 1 = real time
 
 function click(px, py, now) {
@@ -647,6 +676,9 @@ function contactPad(s) {
   if (s.contact) { g.fillStyle = '#ef4444'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(PAD.x + s.contact.x * PAD.r, PAD.y + s.contact.y * PAD.r, 8, 0, 7); g.fill(); g.stroke(); }
 }
 function powerBar(v) {
+  const hot = state.charging && v > SWEET[1], now = performance.now();
+  if (hot) buzz(now);
+  g.save(); if (hot) g.translate(Math.sin(now / 14) * 3 * (v - SWEET[1]) / (1 - SWEET[1]) + (Math.random() - 0.5) * 2, (Math.random() - 0.5) * 2);   // the bar shakes too, for screens that cannot vibrate
   g.fillStyle = 'rgba(4,10,26,.8)'; rr(BAR.x - 12, BAR.y - 26, BAR.w + 24, BAR.h + 40, 12); g.fill();
   const grd = g.createLinearGradient(BAR.x, 0, BAR.x + BAR.w, 0);
   grd.addColorStop(0, '#3b82f6'); grd.addColorStop(SWEET[0] - .08, '#eab308'); grd.addColorStop(SWEET[0], '#22c55e'); grd.addColorStop(SWEET[1], '#22c55e'); grd.addColorStop(.88, '#f97316'); grd.addColorStop(1, '#ef4444');
@@ -655,6 +687,7 @@ function powerBar(v) {
   g.textAlign = 'right'; g.fillText(tr('over'), BAR.x + BAR.w, BAR.y - 8);
   g.textAlign = 'center'; g.fillStyle = '#86efac'; g.fillText(tr('sweet'), BAR.x + BAR.w * (SWEET[0] + SWEET[1]) / 2, BAR.y - 8);
   const x = BAR.x + BAR.w * v; g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 2; rr(x - 4, BAR.y - 5, 8, BAR.h + 10, 3); g.fill(); g.stroke();
+  g.restore();
 }
 
 function draw(now) {
@@ -687,7 +720,7 @@ function draw(now) {
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
-  if (landed) { flashes(now); if (!s.shot.shouted) { s.shot.shouted = true; SFX.swell(0.6, 0.08, 1.8, 600); SFX.say('Siuuuuuuu!', {lang: 'es-ES', rate: 0.75, pitch: 0.6, cut: true}); } }
+  if (landed) { flashes(now); if (!s.shot.shouted) { s.shot.shouted = true; SFX.swell(0.6, 0.08, 1.8, 600); if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); SHOUT.play(); } }
   g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(bp.x, bp.ground, bp.r, bp.r * .3, 0, 0, 7); g.fill();
   if (flying) { ball3d(bp.x, bp.y, bp.r, turnX, turnY, turned); if (Math.abs(swirl) > 0.25) ball(bp.x, bp.y, bp.r, spin, 0, swirl, true); }
   else ball(bp.x, bp.y, bp.r, spin, roll, swirl);
@@ -744,7 +777,7 @@ function draw(now) {
 }
 
 const at = e => { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height}; };
-cv.addEventListener('pointerdown', e => { SFX.start(); const q = at(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} click(q.x, q.y, performance.now()); });
+cv.addEventListener('pointerdown', e => { SFX.start(); SHOUT.load(); const q = at(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} click(q.x, q.y, performance.now()); });
 cv.addEventListener('pointermove', e => { state.hover = at(e); });
 for (const ev of ['pointerup', 'pointercancel']) cv.addEventListener(ev, () => release(performance.now()));
 reset(); setLang(lang); requestAnimationFrame(draw);
