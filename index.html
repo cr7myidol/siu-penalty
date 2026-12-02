@@ -25,7 +25,7 @@ const SWEET = [0.6, 0.8], NEED = 3;            // goals out of KICKS to clear a 
 const img = src => Object.assign(new Image(), {src});
 const ART = {bg: img('art/bg.jpg'), kicker: img('art/kicker.png'), siu: img('art/siu.png'), keeper: img('art/keeper.png'), dive: img('art/dive.png'), ball: img('art/ball.png'),
              low: img('art/low.png'), high: img('art/high.png'), jump: img('art/jump.png'),
-             kick: img('art/kick.png'), run: [img('art/run1.png'), img('art/run2.png')], face: img('art/face.jpg')};
+             kneel: img('art/kneel.png'), kick: img('art/kick.png'), run: [img('art/run1.png'), img('art/run2.png')], face: img('art/face.jpg')};
 let state, t0;
 
 // ---------- text (English / Korean) ----------
@@ -446,6 +446,18 @@ const KICK = {x: 176, y: 548, h: 190}, CORNER = {x: 392, y: 452, k: 0.62}, RUN =
 // After a goal he runs to the corner by the crowd, jumps with a half turn and lands arms down. Returns true once landed.
 function drawKicker(s, dt) {
   if (s.phase === 'fly') { const u = Math.min(1, dt / 110); shadow(KICK.x + 30 * u, KICK.y, 34); sprite(ART.kick, KICK.x + 30 * u, KICK.y, KICK.h * 1.04); return false; }   // follow-through pose, stepping into the ball
+  // Off the frame or off target (not a save): he drops to his knees and cries.
+  if (s.phase === 'result' && !s.shot.goal && !s.shot.saved) {
+    const d = Math.min(1, dt / 260), h = KICK.h - (KICK.h - 128) * d, sob = dt > 260 ? Math.sin(dt / 90) * 1.5 : 0;
+    shadow(KICK.x + 22, KICK.y, 40);
+    sprite(d < 1 ? ART.kicker : ART.kneel, KICK.x + 22, KICK.y + sob, h);
+    if (d === 1) for (let i = 0; i < 6; i++) {                  // tears falling either side of his head
+      const u = ((dt / 520) + i / 6) % 1, side = i % 2 ? 1 : -1;
+      g.fillStyle = 'rgba(120,200,255,' + (0.9 - 0.7 * u) + ')'; g.beginPath();
+      g.ellipse(KICK.x + 22 + side * (16 + u * 14), KICK.y - h + 26 + u * 46, 2.6, 4.2, 0, 0, 7); g.fill();
+    }
+    return false;
+  }
   if (s.phase !== 'result' || !s.shot.goal) { shadow(KICK.x, KICK.y, 34); sprite(ART.kicker, KICK.x, KICK.y, KICK.h); return false; }
   const u = Math.min(1, dt / RUN), e = u * u * (3 - 2 * u), k = 1 + (CORNER.k - 1) * e;
   const x = KICK.x + (CORNER.x - KICK.x) * e, y = KICK.y + (CORNER.y - KICK.y) * e;
@@ -579,7 +591,7 @@ function draw(now) {
       g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(m, 240, 345);
     } else { g.font = '34px "Arial Black",Arial'; g.strokeText(tr('goal'), 240, 345); g.fillStyle = '#fff'; g.fillText(tr('goal'), 240, 345); }
     g.font = '16px "Arial Black",Arial'; g.fillStyle = '#fff'; g.strokeText(s.shot.kmh + ' km/h', 240, 375); g.fillText(s.shot.kmh + ' km/h', 240, 375);
-    if (dt > (s.shot.goal ? RUN + JUMP + 1300 : 1400)) {
+    if (dt > (s.shot.goal ? RUN + JUMP + 1300 : s.shot.saved ? 1400 : 2600)) {
       if (s.kick >= KICKS) {
         s.phase = s.goals >= NEED ? 'clear' : 'over';
         if (s.phase === 'clear' && s.stage + 1 > best) { best = s.stage + 1; try { localStorage.setItem('siuBestStage', best); } catch (e) {} }
