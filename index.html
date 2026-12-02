@@ -112,6 +112,26 @@ let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (
 let items = {power: 3, triple: 3};
 const ITEM_BTN = {power: {x: 10, y: 452, w: 104, h: 34, label: 'POWER'}, triple: {x: 10, y: 492, w: 104, h: 34, label: '3 BALLS'}};
 function startStage(stage) { state = {use: {power: false, triple: false}, phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
+// Stage intro clips: a YouTube video (embedded player, not a copy) shown before the stage starts. Skippable.
+const INTRO = {7: '7QIObRjTJUY'};
+function showIntro(videoId, done) {
+  if (document.getElementById('intro')) return;
+  const wrap = document.createElement('div'); wrap.id = 'intro';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:10;background:rgba(3,8,20,.94);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px';
+  const frame = document.createElement('iframe');
+  frame.src = 'https://www.youtube.com/embed/' + videoId + '?autoplay=1&playsinline=1&rel=0&enablejsapi=1';
+  frame.allow = 'autoplay; encrypted-media; picture-in-picture'; frame.title = 'Stage intro video';
+  frame.style.cssText = 'border:0;border-radius:12px;height:min(78vh,640px);aspect-ratio:9/16;max-width:94vw;background:#000';
+  const skip = document.createElement('button'); skip.textContent = 'SKIP \u25B6';
+  skip.style.cssText = 'font:16px "Arial Black",Arial;padding:10px 26px;border-radius:999px;border:2px solid #febe10;background:#00529f;color:#fff;cursor:pointer';
+  const close = () => { window.removeEventListener('message', onMsg); wrap.remove(); done(); };
+  // The player posts its state once asked; state 0 means the clip finished.
+  const onMsg = e => { if (e.origin !== 'https://www.youtube.com') return; try { const d = JSON.parse(e.data); if (d.event === 'infoDelivery' && d.info && d.info.playerState === 0) close(); } catch (_) {} };
+  window.addEventListener('message', onMsg);
+  frame.addEventListener('load', () => frame.contentWindow.postMessage(JSON.stringify({event: 'listening', id: 1, channel: 'widget'}), 'https://www.youtube.com'));
+  skip.addEventListener('click', close);
+  wrap.append(frame, skip); document.body.append(wrap);
+}
 const reset = () => { items = {power: 3, triple: 3}; startStage(1); };
 const gauge = now => state.charging ? Math.min(1, Math.max(0, (now - t0) / level(state.stage).fillMs)) : 0;   // fills while the pointer is held
 const SLOW = 1;                                                 // playback speed factor: 1 = real time
@@ -119,7 +139,7 @@ const SLOW = 1;                                                 // playback spee
 function click(px, py, now) {
   const s = state;
   if (s.phase === 'over') return reset();
-  if (s.phase === 'clear') return startStage(s.stage + 1);
+  if (s.phase === 'clear') { const next = s.stage + 1; return INTRO[next] ? showIntro(INTRO[next], () => startStage(next)) : startStage(next); }
   if (s.phase === 'perfect') { s.phase = 'clear'; t0 = now; return; }   // skip the bonus scene
   if (!s.charging && ['aim', 'contact', 'power'].includes(s.phase)) for (const key in ITEM_BTN) {
     const b = ITEM_BTN[key];
