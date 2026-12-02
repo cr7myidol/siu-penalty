@@ -13,7 +13,7 @@
 </head>
 <body>
 <canvas id="c" width="960" height="1280" aria-label="Penalty shootout game: pick a target, pick where to strike the ball, then hold and release to set power"></canvas>
-<p>1 Aim · 2 Press the ball at the strike point, hold for power, release to shoot · score 3 of 5 to reach the next stage · items: POWER x2 and 3 BALLS, three each per game · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
+<p>1 Aim · 2 Tap the strike point on the ball · 3 Hold the gauge, release to shoot · score 3 of 5 to reach the next stage · items: POWER x2 and 3 BALLS, three each per game · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
 <script>
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 g.scale(2, 2);
@@ -127,12 +127,11 @@ function click(px, py, now) {
   if (s.phase === 'aim') {
     if (px < GOAL.x - 30 || px > GOAL.x + GOAL.w + 30 || py < GOAL.y - 30 || py > GOAL.y + GOAL.h) return;
     s.target = {x: px, y: py}; s.phase = 'contact';
-  } else if (s.phase === 'contact') {
+  } else if (s.phase === 'contact' || s.phase === 'power') {
     const dx = (px - PAD.x) / PAD.r, dy = (py - PAD.y) / PAD.r;
-    if (Math.hypot(dx, dy) > 1) return;
-    s.contact = {x: dx, y: dy}; s.phase = 'power'; s.charging = true; t0 = now;   // the same press picks the strike point and starts the charge
-  } else if (s.phase === 'power' && !s.charging) {
-    s.charging = true; t0 = now;                               // pointer down starts the charge
+    if (Math.hypot(dx, dy) <= 1) { s.contact = {x: dx, y: dy}; s.phase = 'power'; return; }   // tap the ball: pick (or change) the strike point only
+    const onBar = px >= BAR.x - 14 && px <= BAR.x + BAR.w + 14 && py >= BAR.y - 30 && py <= BAR.y + BAR.h + 18;
+    if (s.phase === 'power' && onBar) { s.charging = true; t0 = now; }                       // the gauge fills only while the gauge itself is held
   }
 }
 // Pointer up: the kick goes with whatever the gauge reached.
@@ -327,8 +326,8 @@ function draw(now) {
   if (['aim', 'contact', 'power'].includes(s.phase)) itemButtons(s);
   g.textAlign = 'center';
   if (s.phase === 'aim') hint('1 · Click where to aim');
-  else if (s.phase === 'contact') { contactPad(s); preview(s, now); powerBar(0); hint('2 · Press the ball at the strike point and hold'); }
-  else if (s.phase === 'power') { contactPad(s); preview(s, now); powerBar(gauge(now)); hint('Hold for power · release to shoot'); }
+  else if (s.phase === 'contact') { contactPad(s); preview(s, now); powerBar(0); hint('2 · Tap the ball where you want to strike'); }
+  else if (s.phase === 'power') { contactPad(s); preview(s, now); powerBar(gauge(now)); hint(s.charging ? 'Release to shoot' : '3 · Hold the gauge for power'); }
   else if (s.phase === 'result') {
     g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)';
     if (!s.shot.goal || landed) {                             // the shout comes when he lands
