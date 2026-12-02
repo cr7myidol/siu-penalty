@@ -1,6 +1,6 @@
 # SIU Penalty
 
-브라우저 승부차기 게임. 골대 안을 누르면 슛, 5번 차서 점수 집계.
+브라우저 승부차기 게임. 조준 → 공 타격 지점 → 파워 게이지 순서로 슛, 5번 차서 점수 집계.
 
 - 실행: https://cr7myidol.github.io/siu-penalty/
 - 구성: `index.html` 한 파일 (Canvas, 외부 라이브러리 없음)

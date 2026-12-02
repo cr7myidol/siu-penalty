@@ -5,130 +5,258 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SIU Penalty</title>
 <style>
-  html,body{margin:0;height:100%;background:#0b1b3a;color:#fff;font-family:"Arial Black",Impact,Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center}
-  canvas{max-width:100vw;max-height:88vh;aspect-ratio:3/4;border-radius:12px;touch-action:manipulation;cursor:crosshair}
+  html,body{margin:0;height:100%;background:radial-gradient(circle at 50% 30%,#16306a,#070f24);color:#fff;font-family:"Arial Black",Impact,Arial,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  canvas{max-width:100vw;max-height:88vh;aspect-ratio:3/4;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.6);touch-action:manipulation;cursor:crosshair}
   p{margin:8px;font:14px Arial,sans-serif;color:#b9c6e0;text-align:center}
   a{color:#febe10}
 </style>
 </head>
 <body>
-<canvas id="c" width="480" height="640" aria-label="Penalty shootout game: click or tap inside the goal to shoot"></canvas>
-<p>Click or tap inside the goal to shoot · 5 kicks · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
+<canvas id="c" width="480" height="640" aria-label="Penalty shootout game: pick a target, pick where to strike the ball, then stop the power gauge"></canvas>
+<p>1 Aim · 2 Strike point · 3 Power · 5 kicks · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
 <script>
 const cv = document.getElementById('c'), g = cv.getContext('2d');
-const GOAL = {x: 90, y: 110, w: 300, h: 130}, SPOT = {x: 240, y: 520}, KICKS = 5;
+const GOAL = {x: 90, y: 110, w: 300, h: 130}, SPOT = {x: 240, y: 500}, KICKS = 5;
+const PAD = {x: 240, y: 400, r: 78};            // strike-point picker
+const BAR = {x: 70, y: 585, w: 340, h: 22};     // power gauge
+const SWEET = [0.6, 0.8];
+const DIVE_X = [GOAL.x + 85, 240, GOAL.x + 215]; // keeper end position per zone
 const img = src => Object.assign(new Image(), {src});
 const kickerHead = img('kicker.jpg'), keeperHead = img('keeper.jpg');
 let state, t0;
 
-// Keeper guesses the right third 40% of the time; top corners beat him half the time even then.
-function keeperGuess(col, rnd = Math.random) {
-  return rnd() < 0.4 ? col : (col + 1 + Math.floor(rnd() * 2)) % 3;
+// Where the ball ends up. contact: -1..1 on each axis (y>0 = under the ball). power: 0..1.
+// Under the ball lifts it, side contact bends it the other way, off-centre and off-sweet power add scatter.
+function resolveShot(target, contact, power, rnd = Math.random) {
+  const off = Math.hypot(contact.x, contact.y);
+  const miss = Math.max(0, Math.max(SWEET[0] - power, power - SWEET[1]));
+  const scatter = 14 + 12 * off + 150 * miss;
+  const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * scatter;
+  const overhit = Math.max(0, power - 0.88) * 420;
+  return {
+    x: target.x - contact.x * 28 + Math.cos(a) * r,
+    y: Math.min(GOAL.y + GOAL.h - 6, target.y - contact.y * 38 - overhit + Math.sin(a) * r),
+  };
 }
-function isSaved(col, top, guess, rnd = Math.random) {
-  return guess === col && !(top && col !== 1 && rnd() < 0.5);
+// Weak shots give the keeper time (longer reach), hard shots cut it.
+const reachFor = power => 78 * (1.35 - 0.6 * power);
+function keeperZone(ballX, rnd = Math.random) {
+  const right = ballX < 190 ? 0 : ballX > 290 ? 2 : 1;
+  return rnd() < 0.6 ? right : (right + 1 + Math.floor(rnd() * 2)) % 3;
 }
-console.assert(isSaved(0, false, 0) && !isSaved(0, false, 2) && isSaved(1, true, 1), 'save logic');
-console.assert([0, 1, 2].every(c => keeperGuess(c, () => 0.9) !== c) && keeperGuess(2, () => 0.1) === 2, 'guess logic');
+function isSaved(ball, zone, power) {
+  const topGap = zone === 1 ? 8 : 20;           // top corners stay out of reach on a dive
+  const d = (ball.x - DIVE_X[zone]) * (zone - 1); // >0 = beyond him on the diving side, <0 = behind him
+  const reach = reachFor(power);
+  return (zone === 1 ? Math.abs(ball.x - DIVE_X[1]) < reach : d < reach && d > -reach * 0.5) && ball.y > GOAL.y + topGap;
+}
+const inGoal = b => b.x > GOAL.x + 4 && b.x < GOAL.x + GOAL.w - 4 && b.y > GOAL.y + 4;
 
-function reset() { state = {phase: 'aim', kick: 0, goals: 0, marks: [], msg: '', shot: null}; }
+(function selfCheck() {
+  const mid = () => 0, c0 = {x: 0, y: 0}, t = {x: 240, y: 200};
+  const flat = resolveShot(t, c0, 0.7, mid), chip = resolveShot(t, {x: 0, y: 1}, 0.7, mid), wild = resolveShot(t, c0, 1, mid);
+  console.assert(Math.abs(flat.x - 240) < 6 && chip.y < flat.y - 30 && wild.y < flat.y - 40, 'shot model');
+  console.assert(reachFor(0.2) > reachFor(0.7) && reachFor(0.7) > reachFor(1), 'reach vs power');
+  console.assert(isSaved({x: 170, y: 200}, 0, 0.7) && !isSaved({x: 95, y: 200}, 0, 0.7) && !isSaved({x: 170, y: 120}, 0, 0.7) && !isSaved({x: 170, y: 200}, 2, 0.7), 'save model');
+  console.assert(keeperZone(100, () => 0.1) === 0 && keeperZone(100, () => 0.9) !== 0, 'keeper read');
+})();
 
-function shoot(px, py) {
-  if (state.phase === 'over') return reset();
-  if (state.phase !== 'aim') return;
-  const inside = px > GOAL.x && px < GOAL.x + GOAL.w && py > GOAL.y && py < GOAL.y + GOAL.h;
-  const col = Math.min(2, Math.max(0, Math.floor((px - GOAL.x) / (GOAL.w / 3))));
-  const guess = keeperGuess(col);
-  const saved = inside && isSaved(col, py < GOAL.y + GOAL.h / 2, guess);
-  state.shot = {x: px, y: py, guess, goal: inside && !saved, saved};
-  state.phase = 'fly'; t0 = performance.now();
+function reset() { state = {phase: 'aim', kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null}; t0 = performance.now(); }
+const gauge = now => 0.5 - 0.5 * Math.cos((now - t0) / 420);   // 0..1 back and forth
+
+function click(px, py, now) {
+  const s = state;
+  if (s.phase === 'over') return reset();
+  if (s.phase === 'aim') {
+    if (px < GOAL.x - 30 || px > GOAL.x + GOAL.w + 30 || py < GOAL.y - 30 || py > GOAL.y + GOAL.h) return;
+    s.target = {x: px, y: py}; s.phase = 'contact';
+  } else if (s.phase === 'contact') {
+    const dx = (px - PAD.x) / PAD.r, dy = (py - PAD.y) / PAD.r;
+    if (Math.hypot(dx, dy) > 1) return;
+    s.contact = {x: dx, y: dy}; s.phase = 'power'; t0 = now;
+  } else if (s.phase === 'power') {
+    s.power = gauge(now);
+    const ball = resolveShot(s.target, s.contact, s.power), zone = keeperZone(ball.x);
+    const on = inGoal(ball), saved = on && isSaved(ball, zone, s.power);
+    s.shot = {ball, zone, saved, goal: on && !saved, ms: 720 - 380 * s.power,
+              msg: saved ? 'SAVED!' : on ? 'SIUUUUU!' : ball.y <= GOAL.y + 4 ? 'OVER THE BAR!' : 'WIDE!'};
+    s.phase = 'fly'; t0 = now;
+  }
+}
+function finishKick(now) {
+  const s = state;
+  s.kick++; s.marks.push(s.shot.goal); if (s.shot.goal) s.goals++;
+  s.msg = s.shot.msg; s.phase = 'result'; t0 = now;
 }
 
-function finishKick() {
-  const s = state.shot;
-  state.kick++; state.marks.push(s.goal);
-  if (s.goal) state.goals++;
-  state.msg = s.goal ? 'SIUUUUU!' : s.saved ? 'SAVED!' : 'MISSED!';
-  state.phase = 'result'; t0 = performance.now();
-}
-
+// ---------- drawing ----------
+function rr(x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
 function head(image, x, y, r) {
-  g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.closePath();
-  g.fillStyle = '#e8c9a0'; g.fill(); g.clip();
+  g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#e8c9a0'; g.fill(); g.clip();
   if (image.complete && image.naturalWidth) g.drawImage(image, x - r, y - r, r * 2, r * 2);
-  g.restore(); g.lineWidth = 2; g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
+  g.restore(); g.lineWidth = 2.5; g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
 }
-function player(image, x, y, kit, trim, num, tilt = 0, scale = 1) {
-  g.save(); g.translate(x, y); g.rotate(tilt); g.scale(scale, scale);
-  g.fillStyle = kit; g.fillRect(-18, 0, 36, 44);            // shirt
-  g.fillRect(-30, 2, 12, 26); g.fillRect(18, 2, 12, 26);     // sleeves
-  g.fillStyle = trim; g.fillRect(-16, 44, 14, 22); g.fillRect(2, 44, 14, 22); // shorts/legs
-  g.font = '18px "Arial Black",Arial'; g.textAlign = 'center'; g.fillText(num, 0, 30);
-  head(image, 0, -26, 28); g.restore();
+// arms: angle of both arms from straight down (0) to straight up (PI)
+function player(image, x, y, o) {
+  g.save(); g.translate(x, y);
+  g.fillStyle = 'rgba(0,0,0,.28)'; g.beginPath(); g.ellipse(0, 74 * o.scale, 30 * o.scale, 7 * o.scale, 0, 0, 7); g.fill();
+  g.rotate(o.tilt || 0); g.scale(o.scale, o.scale);
+  g.lineCap = 'round';
+  g.strokeStyle = o.skin || '#e8c9a0'; g.lineWidth = 9;                          // legs
+  g.beginPath(); g.moveTo(-8, 52); g.lineTo(-9 - (o.stride || 0), 70); g.moveTo(8, 52); g.lineTo(9 + (o.stride || 0), 70); g.stroke();
+  g.strokeStyle = o.socks; g.lineWidth = 9; g.beginPath(); g.moveTo(-9 - (o.stride || 0), 64); g.lineTo(-9 - (o.stride || 0), 71); g.moveTo(9 + (o.stride || 0), 64); g.lineTo(9 + (o.stride || 0), 71); g.stroke();
+  g.fillStyle = o.shorts; rr(-17, 38, 34, 18, 5); g.fill();                      // shorts
+  const a = o.arms || 0.35;                                                       // arms
+  for (const side of [-1, 1]) {
+    const ex = side * (17 + Math.sin(a) * 28), ey = 8 + Math.cos(a) * 28;
+    g.strokeStyle = o.kit; g.lineWidth = 11; g.beginPath(); g.moveTo(side * 17, 8); g.lineTo(ex, ey); g.stroke();
+    g.fillStyle = o.gloves || o.skin || '#e8c9a0'; g.beginPath(); g.arc(ex, ey, o.gloves ? 8 : 5, 0, 7); g.fill();
+  }
+  const grd = g.createLinearGradient(-19, 0, 19, 0); grd.addColorStop(0, o.kit); grd.addColorStop(1, o.kitShade);
+  g.fillStyle = grd; rr(-19, 0, 38, 42, 8); g.fill();                             // shirt
+  g.fillStyle = o.trim; g.fillRect(-19, 0, 38, 4);
+  g.font = '18px "Arial Black",Arial'; g.textAlign = 'center'; g.fillText(o.num, 0, 30);
+  head(image, 0, -24, 27);
+  g.restore();
+}
+function ball(x, y, r, spin) {
+  g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(x, y + r, r, r * .3, 0, 0, 7); g.fill();
+  g.save(); g.translate(x, y); g.rotate(spin);
+  const grd = g.createRadialGradient(-r * .3, -r * .3, r * .1, 0, 0, r); grd.addColorStop(0, '#fff'); grd.addColorStop(1, '#cfd6e2');
+  g.beginPath(); g.arc(0, 0, r, 0, 7); g.fillStyle = grd; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#111'; g.stroke();
+  g.fillStyle = '#16181d';
+  const pent = (cx, cy, pr) => { g.beginPath(); for (let i = 0; i < 5; i++) { const an = -Math.PI / 2 + i * 1.2566; g.lineTo(cx + Math.cos(an) * pr, cy + Math.sin(an) * pr); } g.fill(); };
+  pent(0, 0, r * .36);
+  g.save(); g.beginPath(); g.arc(0, 0, r, 0, 7); g.clip();
+  for (let i = 0; i < 5; i++) { const an = -Math.PI / 2 + i * 1.2566; pent(Math.cos(an) * r * .95, Math.sin(an) * r * .95, r * .3); }
+  g.restore(); g.restore();
+}
+function scene(now) {
+  // stand + crowd
+  const sky = g.createLinearGradient(0, 0, 0, 240); sky.addColorStop(0, '#0a1838'); sky.addColorStop(1, '#1b3a78');
+  g.fillStyle = sky; g.fillRect(0, 0, 480, 240);
+  for (let row = 0; row < 7; row++) for (let i = 0; i < 40; i++) {
+    const h = (i * 37 + row * 91) % 5;
+    g.fillStyle = ['#ffffff', '#febe10', '#00529f', '#cbd5e1', '#f1f5f9'][h]; g.globalAlpha = .55;
+    g.beginPath(); g.arc(6 + i * 12 + (row % 2) * 6, 66 + row * 13 + Math.sin(now / 300 + i + row) * 1.5, 4, 0, 7); g.fill();
+  }
+  g.globalAlpha = 1;
+  g.fillStyle = '#00529f'; g.fillRect(0, 150, 480, 90);                           // ad board
+  g.fillStyle = '#febe10'; g.font = '14px "Arial Black",Arial'; g.textAlign = 'center';
+  g.textAlign = 'left'; g.fillText('HALA', 22, 200); g.textAlign = 'right'; g.fillText('SIUUU', 462, 200); g.textAlign = 'center';
+  // pitch
+  const grass = g.createLinearGradient(0, 240, 0, 640); grass.addColorStop(0, '#0d7a43'); grass.addColorStop(1, '#075a30');
+  g.fillStyle = grass; g.fillRect(0, 240, 480, 400);
+  for (let i = 0; i < 8; i += 2) { g.fillStyle = 'rgba(255,255,255,.055)'; g.fillRect(0, 240 + i * 50, 480, 50); }
+  g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(0, 241); g.lineTo(480, 241); g.stroke();
+  g.strokeRect(150, 241, 180, 46); g.strokeRect(30, 241, 420, 190);
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(SPOT.x, SPOT.y + 12, 4, 0, 7); g.fill();
+  // goal
+  g.fillStyle = 'rgba(8,20,45,.8)'; g.fillRect(GOAL.x, GOAL.y, GOAL.w, GOAL.h);
+  g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,.3)';
+  for (let x = GOAL.x; x <= GOAL.x + GOAL.w; x += 15) { g.beginPath(); g.moveTo(x, GOAL.y); g.lineTo(x, GOAL.y + GOAL.h); g.stroke(); }
+  for (let y = GOAL.y; y <= GOAL.y + GOAL.h; y += 15) { g.beginPath(); g.moveTo(GOAL.x, y); g.lineTo(GOAL.x + GOAL.w, y); g.stroke(); }
+  g.lineJoin = 'round'; g.lineCap = 'round';
+  for (const [w, c] of [[9, '#9aa7bd'], [6, '#fff']]) {
+    g.lineWidth = w; g.strokeStyle = c; g.beginPath();
+    g.moveTo(GOAL.x, GOAL.y + GOAL.h); g.lineTo(GOAL.x, GOAL.y); g.lineTo(GOAL.x + GOAL.w, GOAL.y); g.lineTo(GOAL.x + GOAL.w, GOAL.y + GOAL.h); g.stroke();
+  }
+}
+function hud(s) {
+  g.fillStyle = 'rgba(4,10,26,.78)'; g.fillRect(0, 0, 480, 54);
+  g.fillStyle = '#febe10'; g.font = '22px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText('GOALS ' + s.goals, 16, 35);
+  for (let i = 0; i < KICKS; i++) {
+    g.beginPath(); g.arc(300 + i * 34, 27, 11, 0, 7);
+    g.fillStyle = i < s.marks.length ? (s.marks[i] ? '#22c55e' : '#ef4444') : 'rgba(255,255,255,.22)'; g.fill();
+    if (i === s.marks.length && s.phase !== 'over') { g.lineWidth = 2; g.strokeStyle = '#febe10'; g.stroke(); }
+  }
+}
+function hint(text) {
+  g.font = '16px "Arial Black",Arial'; g.textAlign = 'center';
+  const w = g.measureText(text).width + 28;
+  g.fillStyle = 'rgba(4,10,26,.8)'; rr(240 - w / 2, 262, w, 32, 16); g.fill();
+  g.fillStyle = '#fff'; g.fillText(text, 240, 284);
+}
+function crosshair(t, now) {
+  const r = 12 + Math.sin(now / 200) * 2;
+  g.strokeStyle = '#febe10'; g.lineWidth = 3; g.beginPath(); g.arc(t.x, t.y, r, 0, 7);
+  g.moveTo(t.x - r - 6, t.y); g.lineTo(t.x + r + 6, t.y); g.moveTo(t.x, t.y - r - 6); g.lineTo(t.x, t.y + r + 6); g.stroke();
+}
+function contactPad(s) {
+  g.fillStyle = 'rgba(4,10,26,.72)'; rr(PAD.x - 150, PAD.y - 100, 300, 200, 18); g.fill();
+  ball(PAD.x, PAD.y, PAD.r, 0);
+  g.strokeStyle = 'rgba(254,190,16,.8)'; g.lineWidth = 1.5; g.setLineDash([5, 5]);
+  g.beginPath(); g.moveTo(PAD.x - PAD.r, PAD.y); g.lineTo(PAD.x + PAD.r, PAD.y); g.moveTo(PAD.x, PAD.y - PAD.r); g.lineTo(PAD.x, PAD.y + PAD.r); g.stroke(); g.setLineDash([]);
+  g.font = '12px Arial'; g.fillStyle = '#dbe5f7'; g.textAlign = 'center';
+  g.fillText('TOP · low drive', PAD.x, PAD.y - PAD.r - 8); g.fillText('UNDER · lift', PAD.x, PAD.y + PAD.r + 18);
+  g.textAlign = 'left'; g.fillText('curve', PAD.x - 146, PAD.y + 4); g.textAlign = 'right'; g.fillText('curve', PAD.x + 146, PAD.y + 4);
+  if (s.contact) { g.fillStyle = '#ef4444'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(PAD.x + s.contact.x * PAD.r, PAD.y + s.contact.y * PAD.r, 8, 0, 7); g.fill(); g.stroke(); }
+}
+function powerBar(v) {
+  g.fillStyle = 'rgba(4,10,26,.8)'; rr(BAR.x - 12, BAR.y - 26, BAR.w + 24, BAR.h + 40, 12); g.fill();
+  const grd = g.createLinearGradient(BAR.x, 0, BAR.x + BAR.w, 0);
+  grd.addColorStop(0, '#3b82f6'); grd.addColorStop(SWEET[0] - .08, '#eab308'); grd.addColorStop(SWEET[0], '#22c55e'); grd.addColorStop(SWEET[1], '#22c55e'); grd.addColorStop(.88, '#f97316'); grd.addColorStop(1, '#ef4444');
+  g.fillStyle = grd; rr(BAR.x, BAR.y, BAR.w, BAR.h, 6); g.fill();
+  g.font = '11px Arial'; g.fillStyle = '#dbe5f7'; g.textAlign = 'left'; g.fillText('WEAK', BAR.x, BAR.y - 8);
+  g.textAlign = 'right'; g.fillText('OVER', BAR.x + BAR.w, BAR.y - 8);
+  g.textAlign = 'center'; g.fillStyle = '#86efac'; g.fillText('SWEET', BAR.x + BAR.w * (SWEET[0] + SWEET[1]) / 2, BAR.y - 8);
+  const x = BAR.x + BAR.w * v; g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 2; rr(x - 4, BAR.y - 5, 8, BAR.h + 10, 3); g.fill(); g.stroke();
 }
 
 function draw(now) {
   const s = state, dt = now - t0;
-  // pitch
-  g.fillStyle = '#0b6b3a'; g.fillRect(0, 0, 480, 640);
-  for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? 'rgba(255,255,255,.05)' : 'transparent'; g.fillRect(0, 240 + i * 50, 480, 50); }
-  g.fillStyle = '#12305f'; g.fillRect(0, 0, 480, 240);       // stand
-  g.strokeStyle = '#fff'; g.lineWidth = 3;
-  g.strokeRect(40, 240, 400, 200); g.beginPath(); g.arc(SPOT.x, SPOT.y, 4, 0, 7); g.fillStyle = '#fff'; g.fill();
-  // goal + net
-  g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(GOAL.x, GOAL.y, GOAL.w, GOAL.h);
-  g.lineWidth = 1; g.strokeStyle = 'rgba(255,255,255,.35)';
-  for (let x = GOAL.x; x <= GOAL.x + GOAL.w; x += 20) { g.beginPath(); g.moveTo(x, GOAL.y); g.lineTo(x, GOAL.y + GOAL.h); g.stroke(); }
-  for (let y = GOAL.y; y <= GOAL.y + GOAL.h; y += 20) { g.beginPath(); g.moveTo(GOAL.x, y); g.lineTo(GOAL.x + GOAL.w, y); g.stroke(); }
-  g.lineWidth = 6; g.strokeStyle = '#fff'; g.beginPath();
-  g.moveTo(GOAL.x, GOAL.y + GOAL.h); g.lineTo(GOAL.x, GOAL.y); g.lineTo(GOAL.x + GOAL.w, GOAL.y); g.lineTo(GOAL.x + GOAL.w, GOAL.y + GOAL.h); g.stroke();
+  scene(now);
   // keeper
-  let kx = 240 + Math.sin(now / 350) * 30, tilt = 0;
-  if (s.phase !== 'aim' && s.shot) {
-    const p = s.phase === 'fly' ? Math.min(1, dt / 450) : 1, dir = s.shot.guess - 1;
-    kx = 240 + dir * 100 * p; tilt = dir * 0.9 * p;
+  let kx = 240 + Math.sin(now / 380) * 34, tilt = 0, arms = 1.2 + Math.sin(now / 250) * .2, ky = GOAL.y + 58;
+  if (s.shot) {
+    const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, e = 1 - (1 - p) * (1 - p), dir = s.shot.zone - 1;
+    kx = 240 + (DIVE_X[s.shot.zone] - 240) * e; tilt = dir * 1.15 * e; arms = 1.2 + 1.7 * e; ky = GOAL.y + 58 + Math.abs(dir) * 22 * e;
   }
-  player(keeperHead, kx, GOAL.y + 62, '#1f9d55', '#14532d', '1', tilt, 1.15);
+  player(keeperHead, kx, ky, {scale: 1.1, tilt, arms, kit: '#22c55e', kitShade: '#15803d', trim: '#111827', shorts: '#111827', socks: '#22c55e', gloves: '#f8fafc', num: '1'});
+  if (s.target && s.phase !== 'result' && s.phase !== 'over') crosshair(s.target, now);
   // ball
-  let bx = SPOT.x, by = SPOT.y, br = 13;
-  if (s.phase !== 'aim' && s.shot) {
-    const p = s.phase === 'fly' ? Math.min(1, dt / 450) : 1;
-    const tx = s.shot.saved ? 240 + (s.shot.guess - 1) * 100 : s.shot.x, ty = s.shot.saved ? GOAL.y + 70 : s.shot.y;
-    bx = SPOT.x + (tx - SPOT.x) * p; by = SPOT.y + (ty - SPOT.y) * p - Math.sin(p * Math.PI) * 30; br = 13 - 6 * p;
-    if (s.phase === 'fly' && p === 1) finishKick();
+  let bx = SPOT.x, by = SPOT.y, br = 14, spin = 0;
+  if (s.shot) {
+    const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, end = s.shot.ball;
+    const cx = (SPOT.x + end.x) / 2 + s.contact.x * 110, cy = (SPOT.y + end.y) / 2 - 40 - Math.max(0, s.contact.y) * 50;
+    bx = (1 - p) * (1 - p) * SPOT.x + 2 * (1 - p) * p * cx + p * p * end.x;
+    by = (1 - p) * (1 - p) * SPOT.y + 2 * (1 - p) * p * cy + p * p * end.y;
+    br = 14 - 7 * p; spin = p * 9 * (s.contact.x || .5);
+    if (s.phase === 'fly' && p === 1) finishKick(now);
   }
-  g.beginPath(); g.arc(bx, by, br, 0, 7); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 2; g.strokeStyle = '#111'; g.stroke();
-  g.beginPath(); g.arc(bx, by, br / 2.5, 0, 7); g.fillStyle = '#111'; g.fill();
   // kicker
   const celebrating = s.phase === 'result' && s.shot.goal;
-  player(kickerHead, 150, celebrating ? 470 - Math.abs(Math.sin(dt / 150)) * 25 : 480, '#fff', '#00529f', '7', 0, 1.6);
-  // scoreboard
-  g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, 480, 54);
-  g.fillStyle = '#febe10'; g.font = '22px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText('GOALS ' + s.goals, 16, 35);
-  for (let i = 0; i < KICKS; i++) {
-    g.beginPath(); g.arc(300 + i * 34, 27, 11, 0, 7);
-    g.fillStyle = i < s.marks.length ? (s.marks[i] ? '#22c55e' : '#ef4444') : 'rgba(255,255,255,.25)'; g.fill();
-  }
-  // messages
+  const run = s.phase === 'fly' ? Math.min(1, dt / 160) : 0;
+  player(kickerHead, 168 + run * 26, (celebrating ? 452 - Math.abs(Math.sin(dt / 160)) * 26 : 462) + run * 4,
+    {scale: 1.45, arms: celebrating ? 2.5 : .45, stride: run * 6, kit: '#ffffff', kitShade: '#dfe6f2', trim: '#febe10', shorts: '#ffffff', socks: '#ffffff', num: '7'});
+  ball(bx, by, br, spin);
+  hud(s);
   g.textAlign = 'center';
-  if (s.phase === 'result') {
-    g.font = '52px "Arial Black",Arial'; g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(s.msg, 240, 340);
-    if (dt > 1300) { s.phase = s.kick >= KICKS ? 'over' : 'aim'; s.shot = s.phase === 'over' ? s.shot : null; }
+  if (s.phase === 'aim') hint('1 · Click where to aim');
+  else if (s.phase === 'contact') { contactPad(s); hint('2 · Click where to strike the ball'); }
+  else if (s.phase === 'power') { contactPad(s); powerBar(gauge(now)); hint('3 · Click to set power'); }
+  else if (s.phase === 'result') {
+    g.font = '50px "Arial Black",Arial'; g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)'; g.strokeText(s.msg, 240, 345);
+    g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(s.msg, 240, 345);
+    if (dt > 1400) {
+      if (s.kick >= KICKS) s.phase = 'over';
+      else Object.assign(s, {phase: 'aim', target: null, contact: null, shot: null});
+      t0 = now;
+    }
   } else if (s.phase === 'over') {
-    g.fillStyle = 'rgba(11,27,58,.8)'; g.fillRect(0, 54, 480, 586);
-    g.fillStyle = '#febe10'; g.font = '56px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS, 240, 300);
+    g.fillStyle = 'rgba(7,15,36,.84)'; g.fillRect(0, 54, 480, 586);
+    g.fillStyle = '#febe10'; g.font = '64px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS, 240, 300);
     g.fillStyle = '#fff'; g.font = '24px "Arial Black",Arial';
-    g.fillText(s.goals === KICKS ? 'HAT-TRICK HERO!' : s.goals >= 3 ? 'GOOD GAME!' : 'KEEP TRAINING!', 240, 350);
+    g.fillText(s.goals === KICKS ? 'PERFECT! SIUUU!' : s.goals >= 3 ? 'GOOD GAME!' : 'KEEP TRAINING!', 240, 350);
     g.font = '16px Arial'; g.fillText('Click to play again', 240, 400);
-  } else if (s.kick === 0) {
-    g.fillStyle = '#fff'; g.font = '18px Arial'; g.fillText('Aim inside the goal and click', 240, 290);
   }
   requestAnimationFrame(draw);
 }
 
 cv.addEventListener('pointerdown', e => {
   const r = cv.getBoundingClientRect();
-  shoot((e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height);
+  click((e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, performance.now());
 });
 reset(); requestAnimationFrame(draw);
 </script>
