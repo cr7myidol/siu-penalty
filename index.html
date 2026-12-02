@@ -150,6 +150,26 @@ function keeper(b, stage, rnd = Math.random) {
   }
   return {mode, reach, d, pSave, saved: rnd() < pSave, kx, ky: mode === 'wrong' ? 0.6 : b.y};
 }
+// Where the ball goes after a save or after hitting the frame. A ball taken at the body at low speed is held (null).
+// One he only reaches at full stretch is parried wide; one closer to his body is pushed back out towards the taker.
+function rebound(b, k, res, rnd = Math.random) {
+  const v = DIST / b.T, f = Math.min(1.4, v / 26), side = Math.sign(b.x) || (rnd() < 0.5 ? -1 : 1);
+  let vx, vy, vz;
+  if (res === 'POST!') { vx = -side * 4 * f; vy = 1; vz = -6 * f; }
+  else if (res === 'CROSSBAR!') { vx = (rnd() - 0.5) * 2; vy = 3 * f; vz = -5 * f; }
+  else {
+    if (k.pSave >= 0.95 && v < 22) return null;
+    const stretch = Math.min(1, k.d / Math.max(k.reach, 0.5));
+    vx = side * (1.5 + 5 * stretch) * f; vy = (b.y > 1.4 ? 3.5 : b.y < 0.5 ? 2.2 : 1.5) * f; vz = -(5.5 - 4 * stretch) * f;
+  }
+  let x = b.x, y = Math.max(BR, b.y), z = DIST, t = 0; const dt = 1 / 240, path = [];
+  while (t < 1.5) {
+    vy -= G * dt; x += vx * dt; y += vy * dt; z += vz * dt; t += dt;
+    if (y < BR) { y = BR; vy = -vy * BOUNCE; vx *= 0.85; vz *= 0.85; }
+    path.push([t, x, y, Math.max(0, z)]);
+  }
+  return path;
+}
 // Panenka: a slow chip down the middle. It only works if he commits to a dive, and better keepers wait more often.
 // He also learns: every Panenka already tried this game makes him wait more.
 const panenkaDive = (stage, used = 0) => Math.max(0.1, 0.5 - 0.05 * (stage - 1) - 0.12 * used);
@@ -171,6 +191,9 @@ function keeperVsPanenka(b, stage, rnd = Math.random, used = 0) {
   const body = keeper({x: 0.2, y: 1.1, T: clean.T}, 1, first).pSave, hands = keeper(mid, 1, first).pSave;
   console.assert(body > 0.9 && hands < body && hands >= 0.25, 'a ball at his hands is saved less often than one at his body');
   console.assert(keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0).saved === false && keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0.99).saved === true && panenkaDive(9) < panenkaDive(1) && panenkaDive(1, 2) < panenkaDive(1) && panenkaDive(9, 9) >= 0.1, 'panenka');
+  const far = rebound({x: 2.6, y: 1, T: 0.45}, {pSave: 0.5, d: 2.7, reach: 2.8}, 'ON', zero), near = rebound({x: 0.9, y: 1, T: 0.45}, {pSave: 0.6, d: 0.9, reach: 2.8}, 'ON', zero);
+  const endOf = pth => pth[pth.length - 1];
+  console.assert(endOf(far)[1] > 2.6 + 2 && endOf(near)[3] < endOf(far)[3] && rebound({x: 0, y: 1.2, T: 1.1}, {pSave: 1, d: 0, reach: 0}, 'ON', zero) === null && endOf(rebound({x: 3.6, y: 1, T: 0.45}, null, 'POST!', zero))[1] < 3.6, 'rebound direction');
   console.assert(keeper({...corner, T: 0.75}, 1, first).saved, 'slow shot to the corner gets saved');
   const fast = fly(launch(t, c0, 0.7, zero, 2));
   console.assert(fast.T < clean.T * 0.6 && Math.abs(fast.x - 2) < 0.3 && Math.abs(fast.y - 1.2) < 0.3, 'x2 power halves the flight time and stays on target');
@@ -233,7 +256,7 @@ function panenka(now) {
   const b = fly(launch(aim, {x: 0, y: 0.7}, 0.7, Math.random, 12 / V_REF)), res = outcome(b);   // struck underneath so it floats in at chest height
   const k = keeperVsPanenka(b, s.stage, Math.random, panenkaUsed++), saved = res === 'ON' && k.saved, goal = res === 'ON' && !saved;
   s.target = {x: 240 + aim.x * MX, y: GOAL.y + GOAL.h - aim.y * MY}; s.contact = {x: 0, y: 0.9}; s.charging = false;
-  s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res};
+  s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res, rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null};
   s.phase = 'fly'; t0 = now;
 }
 // Pointer up: the kick goes with whatever the gauge reached.
@@ -253,7 +276,8 @@ function release(now) {
   });
   const goal = (res === 'ON' && !saved) || extra.some(e => e.goal);
   s.shot = {b, k, saved, goal, extra, ms: b.T * 1000 * SLOW,
-            kmh: Math.round((V_MIN + V_SPAN * s.power) * mult * 3.6), msg: goal ? 'SIUUUUU!' : saved ? 'SAVED!' : res === 'ON' ? 'SAVED!' : res};
+            kmh: Math.round((V_MIN + V_SPAN * s.power) * mult * 3.6), msg: goal ? 'SIUUUUU!' : saved ? 'SAVED!' : res === 'ON' ? 'SAVED!' : res,
+            rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null};
   s.phase = 'fly'; t0 = now;
 }
 // Noise-free flight for the current choices, drawn as a dotted guide. Before charging it assumes a sweet-spot strike.
@@ -475,8 +499,9 @@ function draw(now) {
   let bp = project(0, BR, 0), spin = 0, roll = 0, swirl = 0;
   if (s.shot) {
     const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, f = ballAt(s.shot.b.path, p * s.shot.b.T);
-    bp = project(f[1], f[2], f[3]);
-    const sec = p * s.shot.b.T;                                  // where he struck it sets how it turns in flight
+    const out = s.phase === 'result' && s.shot.rebound ? ballAt(s.shot.rebound, dt / 1000) : null;   // after a save or the woodwork the ball comes back out
+    bp = out ? project(out[1], out[2], out[3]) : project(f[1], f[2], f[3]);
+    const sec = p * s.shot.b.T + (out ? dt / 1000 : 0);                                  // where he struck it sets how it turns in flight
     spin = -s.contact.x * sec * 26; roll = s.contact.y * sec * 7; swirl = s.phase === 'fly' ? -s.contact.x : 0;
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
