@@ -110,7 +110,7 @@ function keeper(b, stage, rnd = Math.random) {
 let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (e) {}
 // Items last for the whole game: they carry over between stages and only refill on a restart.
 let items = {power: 3, triple: 3};
-const ITEM_BTN = {power: {x: 12, y: 452, w: 96, h: 34, label: 'POWER x2'}, triple: {x: 12, y: 492, w: 96, h: 34, label: '3 BALLS'}};
+const ITEM_BTN = {power: {x: 10, y: 452, w: 104, h: 34, label: 'POWER'}, triple: {x: 10, y: 492, w: 104, h: 34, label: '3 BALLS'}};
 function startStage(stage) { state = {use: {power: false, triple: false}, phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
 const reset = () => { items = {power: 3, triple: 3}; startStage(1); };
 const gauge = now => state.charging ? Math.min(1, Math.max(0, (now - t0) / level(state.stage).fillMs)) : 0;   // fills while the pointer is held
@@ -274,20 +274,31 @@ function hud(s) {
   g.fillStyle = 'rgba(4,10,26,.78)'; g.fillRect(0, 0, 480, 54);
   g.fillStyle = '#febe10'; g.font = '20px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText('STAGE ' + s.stage, 16, 26);
   g.fillStyle = '#fff'; g.font = '13px Arial'; g.fillText('goals ' + s.goals + ' · need ' + NEED + ' · best stage ' + best, 16, 45);
-  for (let i = 0; i < KICKS; i++) {
-    g.beginPath(); g.arc(300 + i * 34, 27, 11, 0, 7);
-    g.fillStyle = i < s.marks.length ? (s.marks[i] ? '#22c55e' : '#ef4444') : 'rgba(255,255,255,.22)'; g.fill();
-    if (i === s.marks.length && s.phase !== 'over' && s.phase !== 'clear') { g.lineWidth = 2; g.strokeStyle = '#febe10'; g.stroke(); }
+  for (let i = 0; i < KICKS; i++) {                           // one ball per kick: plain = scored, crossed = missed, faded = to come
+    const x = 300 + i * 34, y = 27, done = i < s.marks.length;
+    g.globalAlpha = done ? 1 : 0.3; ball(x, y, 11, 0); g.globalAlpha = 1;
+    if (done && !s.marks[i]) {
+      g.strokeStyle = '#ef4444'; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath();
+      g.moveTo(x - 9, y - 9); g.lineTo(x + 9, y + 9); g.moveTo(x + 9, y - 9); g.lineTo(x - 9, y + 9); g.stroke();
+    }
+    if (i === s.marks.length && s.phase !== 'over' && s.phase !== 'clear') { g.lineWidth = 2; g.strokeStyle = '#febe10'; g.beginPath(); g.arc(x, y, 13, 0, 7); g.stroke(); }
   }
 }
 function itemButtons(s) {
   for (const key in ITEM_BTN) {
-    const b = ITEM_BTN[key], on = s.use[key], left = items[key];
+    const b = ITEM_BTN[key], on = s.use[key], left = items[key], cy = b.y + b.h / 2;
     g.globalAlpha = left > 0 ? 1 : 0.45;
     g.fillStyle = on ? '#febe10' : 'rgba(4,10,26,.82)'; rr(b.x, b.y, b.w, b.h, 9); g.fill();
     g.lineWidth = 2; g.strokeStyle = on ? '#fff' : '#febe10'; g.stroke();
-    g.fillStyle = on ? '#0b1b3a' : '#fff'; g.font = '11px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText(b.label, b.x + 9, b.y + 21);
-    g.textAlign = 'right'; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.fillText('\u00d7' + left, b.x + b.w - 8, b.y + 21);
+    if (key === 'power') {                                       // lightning bolt
+      const x = b.x + 15; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.beginPath();
+      g.moveTo(x + 3, cy - 11); g.lineTo(x - 6, cy + 2); g.lineTo(x - 1, cy + 2); g.lineTo(x - 4, cy + 11);
+      g.lineTo(x + 6, cy - 3); g.lineTo(x + 1, cy - 3); g.closePath(); g.fill();
+    } else {                                                     // three balls
+      ball(b.x + 10, cy + 4, 5, 0); ball(b.x + 20, cy + 4, 5, 0); ball(b.x + 15, cy - 5, 5, 0);
+    }
+    g.fillStyle = on ? '#0b1b3a' : '#fff'; g.font = '10px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText(b.label, b.x + 30, cy + 4);
+    g.textAlign = 'right'; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.font = '11px "Arial Black",Arial'; g.fillText('\u00d7' + left, b.x + b.w - 7, cy + 4);
     g.globalAlpha = 1;
   }
 }
