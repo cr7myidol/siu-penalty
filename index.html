@@ -130,25 +130,46 @@ const level = stage => ({
   react: Math.max(0.18, 0.28 - 0.02 * (stage - 1)),
   speed: Math.min(6.5, 5.5 + 0.25 * (stage - 1)),
   fillMs: 1100 / (1 + 0.12 * (stage - 1)),             // hold time for a full gauge
+  guessRate: 0.55,                                     // how often he picks a side before the kick instead of watching the ball
 });
-const ARM = 0.75, HANDS = 1.1;                                  // reach without moving, resting hand height
-// He can stop the ball only if his hands can travel to the crossing point before the ball gets there.
-function keeper(b, stage, rnd = Math.random) {
-  const L = level(stage), u = rnd(), central = Math.abs(b.x) < 0.7;
-  const mode = u < L.read ? 'read' : u < L.read + (1 - L.read) * 0.45 ? 'react' : 'wrong';
-  const side = Math.sign(b.x) || (rnd() < 0.5 ? -1 : 1);
-  const reach = mode === 'wrong' ? 0 : ARM + L.speed * Math.max(0, b.T - (mode === 'read' ? 0.08 : L.react));
-  const d = Math.hypot(b.x, b.y - HANDS);
-  const kx = mode === 'wrong' ? -side * 2.4 : central ? b.x : side * Math.min(Math.abs(b.x), reach);
-  // Getting there is not the same as holding it: a ball at his body is nearly always stopped, a ball he only reaches
-  // with outstretched hands is a coin flip that gets worse the faster it comes and the further he had to stretch.
-  let pSave = 0;
-  if (reach > 0 && d <= reach + 0.15) {
-    const stretch = Math.min(1, d / Math.max(reach, 0.01)), speed = DIST / b.T;
-    pSave = d < 0.55 ? 0.95 : Math.min(0.9, Math.max(0.25, 0.92 - 0.3 * stretch - 0.012 * Math.max(0, speed - 18)));
-    if (d > reach - 0.15) pSave *= Math.max(0, (reach + 0.15 - d) / 0.3);   // fingertips at the very edge
+const ARM = 0.75, HANDS = 1.1, BODY = 2.0, TORSO = 0.28, HAND_ZONE = 0.45;   // arm reach, resting hand height, hands-to-feet length, body half-width + ball, how much of him counts as hands
+// Each kick he either guesses a side before the ball is struck (moves early, may go the wrong way or stay) or watches
+// the ball and reacts (always the right way, but late). His hands travel from rest towards a point at his speed for
+// the time he has; his body trails behind them. The ball is stopped only if its crossing point actually meets that
+// body: torso and legs always block it, hands hold it with a probability.
+function keeper(b, stage, rnd = Math.random, o = {}) {
+  const L = level(stage), zone = b.x < -0.9 ? -1 : b.x > 0.9 ? 1 : 0;
+  const strategy = o.strategy || (rnd() < L.guessRate ? 'guess' : 'watch');
+  let aim = {x: b.x, y: b.y}, tStart = L.react, mode = 'react';
+  if (strategy === 'guess') {
+    const pick = o.pick !== undefined ? o.pick : rnd() < L.read ? zone : [-1, 0, 1].filter(z => z !== zone)[rnd() < 0.5 ? 0 : 1];
+    if (pick === zone) { tStart = 0.08; mode = 'read'; }
+    else if (pick === 0) { tStart = L.react + 0.12; mode = 'react'; }           // stood his ground, then had to go late
+    else { aim = {x: pick * 2.4, y: 0.6}; tStart = 0.08; mode = 'wrong'; }        // committed to the other side
   }
-  return {mode, reach, d, pSave, saved: rnd() < pSave, kx, ky: mode === 'wrong' ? 0.6 : b.y};
+  const reach = ARM + L.speed * Math.max(0, b.T - tStart);
+  const ax = aim.x, ay = aim.y - HANDS, dist = Math.hypot(ax, ay), go = Math.min(dist, reach), ux = dist ? ax / dist : 0, uy = dist ? ay / dist : 0;
+  const H = {x: ux * go, y: HANDS + uy * go}, standing = go < 1.0;
+  const F = standing ? {x: H.x, y: 0} : {x: H.x - ux * BODY, y: Math.max(0.15, H.y - uy * BODY)};
+  const speed = DIST / b.T, stretch = Math.min(1, go / Math.max(reach, 0.01));
+  const pHold = Math.min(0.9, Math.max(0.25, 0.92 - 0.3 * stretch - 0.012 * Math.max(0, speed - 18)));
+  const k = {strategy, mode, tStart, reach, H, F, standing, pHold, kx: H.x, ky: H.y, d: Math.hypot(b.x, b.y - HANDS)};
+  k.touch = touchOf(k, b); k.pSave = k.touch === 'body' ? 1 : k.touch === 'hand' ? pHold : 0; k.saved = rnd() < k.pSave;
+  return k;
+}
+// Which part of him, if any, the ball meets at the goal line.
+function touchOf(k, P) {
+  const {H, F} = k;
+  if (k.standing) {                                            // upright: torso first, then arms either side, then raised hands
+    const dx = Math.abs(P.x - H.x);
+    if (dx < TORSO && P.y < 1.95) return 'body';
+    if (dx < ARM && P.y > 0.5 && P.y < 1.9) return 'hand';
+    return Math.hypot(P.x - H.x, P.y - H.y) < 0.35 ? 'hand' : 'none';
+  }
+  if (Math.hypot(P.x - H.x, P.y - H.y) < 0.35) return 'hand';
+  const sx = F.x - H.x, sy = F.y - H.y, len = Math.hypot(sx, sy), t = Math.max(0, Math.min(1, ((P.x - H.x) * sx + (P.y - H.y) * sy) / (len * len)));
+  const q = Math.hypot(P.x - (H.x + sx * t), P.y - (H.y + sy * t));
+  return q > TORSO ? 'none' : t * len < HAND_ZONE ? 'hand' : 'body';
 }
 // Where the ball goes after a save or after hitting the frame. A ball taken at the body at low speed is held (null).
 // One he only reaches at full stretch is parried wide; one closer to his body is pushed back out towards the taker.
@@ -174,8 +195,8 @@ function rebound(b, k, res, rnd = Math.random) {
 // He also learns: every Panenka already tried this game makes him wait more.
 const panenkaDive = (stage, used = 0) => Math.max(0.1, 0.5 - 0.05 * (stage - 1) - 0.12 * used);
 function keeperVsPanenka(b, stage, rnd = Math.random, used = 0) {
-  const dives = rnd() < panenkaDive(stage, used), side = rnd() < 0.5 ? -1 : 1;
-  return {mode: dives ? 'wrong' : 'read', reach: 0, d: 0, pSave: dives ? 0 : 1, saved: !dives, kx: dives ? side * 2.4 : b.x, ky: dives ? 0.6 : b.y};
+  const dives = rnd() < panenkaDive(stage, used);
+  return keeper(b, stage, rnd, {strategy: 'guess', pick: dives ? (rnd() < 0.5 ? -1 : 1) : 0});
 }
 
 (function selfCheck() {
@@ -187,14 +208,19 @@ function keeperVsPanenka(b, stage, rnd = Math.random, used = 0) {
   console.assert(under.y > clean.y + 0.5 && right.x < clean.x - 0.4 && smash.y > clean.y + 0.5, 'contact point and over-hit move the ball');
   console.assert(outcome({reached: true, x: 0, y: 3}) === 'OVER THE BAR!' && outcome({reached: true, x: 4, y: 1}) === 'WIDE!' && outcome({reached: true, x: 3.6, y: 1}) === 'POST!' && outcome({reached: true, x: 3, y: 0.3}) === 'ON', 'goal frame');
   const first = () => 0, corner = {x: 3.3, y: 0.3, T: clean.T}, mid = {x: 1.8, y: 0.9, T: clean.T};
-  console.assert(!keeper(corner, 1, first).saved && keeper(mid, 1, first).saved && !keeper(mid, 1, () => 0.99).saved, 'keeper reach');
-  const body = keeper({x: 0.2, y: 1.1, T: clean.T}, 1, first).pSave, hands = keeper(mid, 1, first).pSave;
-  console.assert(body > 0.9 && hands < body && hands >= 0.25, 'a ball at his hands is saved less often than one at his body');
-  console.assert(keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0).saved === false && keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0.99).saved === true && panenkaDive(9) < panenkaDive(1) && panenkaDive(1, 2) < panenkaDive(1) && panenkaDive(9, 9) >= 0.1, 'panenka');
+  const G1 = {strategy: 'guess', pick: 1}, W = {strategy: 'watch'};
+  console.assert(!keeper(corner, 1, first, G1).saved && keeper(mid, 1, first, G1).saved && !keeper(mid, 1, first, {strategy: 'guess', pick: -1}).saved, 'guessing right reaches the mid ball, not the corner; guessing wrong reaches nothing');
+  console.assert(keeper(mid, 1, first, W).tStart > keeper(mid, 1, first, G1).tStart && keeper(mid, 1, first, W).reach < keeper(mid, 1, first, G1).reach, 'watching starts later than guessing');
+  const atBody = keeper({x: 0.1, y: 1.0, T: clean.T}, 1, () => 0.99, W), atHands = keeper(mid, 1, first, G1);
+  console.assert(atBody.touch === 'body' && atBody.saved && atHands.touch === 'hand' && atHands.pSave < 1, 'a ball at his body is always stopped, at his hands only sometimes');
+  const diving = keeper({x: 2.6, y: 0.9, T: 0.6}, 1, first, G1);
+  console.assert(touchOf(diving, {x: 1.4, y: 1.0}) === 'body' && touchOf(diving, {x: 2.6, y: 2.2}) === 'none', 'his trailing body blocks, the space above him does not');
+  const chip = {x: 0, y: 1.3, T: 1.2};
+  console.assert(keeperVsPanenka(chip, 1, () => 0).saved === false && keeperVsPanenka(chip, 1, () => 0.99).saved === true && panenkaDive(9) < panenkaDive(1) && panenkaDive(1, 2) < panenkaDive(1) && panenkaDive(9, 9) >= 0.1, 'panenka');
   const far = rebound({x: 2.6, y: 1, T: 0.45}, {pSave: 0.5, d: 2.7, reach: 2.8}, 'ON', zero), near = rebound({x: 0.9, y: 1, T: 0.45}, {pSave: 0.6, d: 0.9, reach: 2.8}, 'ON', zero);
   const endOf = pth => pth[pth.length - 1];
   console.assert(endOf(far)[1] > 2.6 + 2 && endOf(near)[3] < endOf(far)[3] && rebound({x: 0, y: 1.2, T: 1.1}, {pSave: 1, d: 0, reach: 0}, 'ON', zero) === null && endOf(rebound({x: 3.6, y: 1, T: 0.45}, null, 'POST!', zero))[1] < 3.6, 'rebound direction');
-  console.assert(keeper({...corner, T: 0.75}, 1, first).saved, 'slow shot to the corner gets saved');
+  console.assert(keeper({...corner, T: 0.75}, 1, first, G1).saved, 'slow shot to the corner gets saved');
   const fast = fly(launch(t, c0, 0.7, zero, 2));
   console.assert(fast.T < clean.T * 0.6 && Math.abs(fast.x - 2) < 0.3 && Math.abs(fast.y - 1.2) < 0.3, 'x2 power halves the flight time and stays on target');
   console.assert(level(5).read > level(1).read && level(5).speed > level(1).speed && level(5).react < level(1).react && level(5).fillMs < level(1).fillMs && level(99).read <= 0.85, 'stage scaling');
@@ -269,10 +295,11 @@ function release(now) {
   if (s.use.triple) items.triple--;
   const b = fly(launch(aim, s.contact, s.power, Math.random, mult)), res = outcome(b);
   const k = keeper(b, s.stage), saved = res === 'ON' && k.saved;
-  // Extra balls go to random spots in the goal, not the aim point; he stops one only if it passes within arm's length of where his hands end up.
+  // Extra balls go to random spots in the goal, not the aim point; each is stopped only if it meets his body or hands.
   const extra = !s.use.triple ? [] : [0, 1].map(() => {
     const eb = fly(launch({x: (Math.random() * 2 - 1) * (GW - 0.4), y: 0.2 + Math.random() * (GH - 0.6)}, s.contact, s.power, Math.random, mult));
-    return {b: eb, goal: outcome(eb) === 'ON' && Math.hypot(eb.x - k.kx, eb.y - k.ky) > 0.6};
+    const touch = touchOf(k, eb);
+    return {b: eb, goal: outcome(eb) === 'ON' && !(touch === 'body' || (touch === 'hand' && Math.random() < k.pHold))};
   });
   const goal = (res === 'ON' && !saved) || extra.some(e => e.goal);
   s.shot = {b, k, saved, goal, extra, ms: b.T * 1000 * SLOW,
@@ -360,9 +387,10 @@ function faceCam(t) {
 const GROUND = GOAL.y + GOAL.h, KEEPER_H = 62;                  // goal-line y on the canvas, keeper sprite height
 function drawKeeper(s, now, dt) {
   if (!s.shot) { const x = 240 + Math.sin(now / 420) * 16; shadow(x, GROUND + 1, 20); return sprite(ART.keeper, x, GROUND + 2, KEEPER_H + Math.sin(now / 260) * 1.5); }
-  const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, e = 1 - (1 - p) * (1 - p), k = s.shot.k;
+  const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, k = s.shot.k, T = s.shot.b.T;
+  const pk = s.phase === 'fly' ? Math.max(0, Math.min(1, (p * T - k.tStart) / Math.max(0.05, T - k.tStart))) : 1, e = 1 - (1 - pk) * (1 - pk);   // he moves only once he has decided
   // Central ball: stay on the line, jumping for a high one. Side ball: low dive, mid-air stretch or upward leap by height.
-  if (Math.abs(k.kx) < 0.6) {
+  if (k.standing) {
     const x = 240 + k.kx * MX * e, high = k.ky > 1.45;
     shadow(x, GROUND + 1, 20);
     if (high && e > 0.25) return sprite(ART.jump, x, GROUND + 2 - (k.ky - 1.3) * MY * 0.8 * e, 86);
@@ -491,7 +519,13 @@ function powerBar(v) {
 function draw(now) {
   const s = state, dt = now - t0;
   const shake = s.phase === 'result' && s.shot.goal && dt > RUN + JUMP && dt < RUN + JUMP + 260 ? Math.sin(dt / 18) * 3 : 0;
-  g.save(); g.translate(shake, 0);
+  let zoom = 1, fx = 240;
+  if (s.shot && (s.phase === 'fly' || s.phase === 'result')) {
+    const pf = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, hold = s.phase === 'result' ? Math.max(0, 1 - Math.max(0, dt - 500) / 450) : 1;
+    zoom = 1 + 0.85 * pf * pf * (3 - 2 * pf) * hold; fx = 240 + Math.max(-GW, Math.min(GW, s.shot.b.x)) * MX * 0.6;
+  }
+  const fy = GOAL.y + GOAL.h * 0.55;                              // the camera pushes in on the goal mouth, slightly towards the ball
+  g.save(); g.translate(shake, 0); g.translate(fx, fy); g.scale(zoom, zoom); g.translate(-fx, -fy);
   scene();
   const squat = s.phase === 'perfect' ? drawPerfect(s, now, dt) : (drawKeeper(s, now, dt), 0);
   if (s.target && s.phase !== 'result' && s.phase !== 'over' && s.phase !== 'clear') crosshair(s.target, now);
