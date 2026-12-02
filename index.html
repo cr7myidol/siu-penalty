@@ -297,9 +297,22 @@ function sprite(im, x, y, h, o = {}) {
   g.drawImage(im, -w / 2, -h, w, h); g.restore();
 }
 function shadow(x, y, rx) { g.fillStyle = 'rgba(0,0,0,.32)'; g.beginPath(); g.ellipse(x, y, rx, rx * .22, 0, 0, 7); g.fill(); }
-function ball(x, y, r, spin) {
+// spin = turn about the viewing axis (side spin). roll = turns top-to-bottom (back/top spin), shown by scrolling the
+// panels through the ball's outline. swirl draws short arcs around a ball that is spinning sideways.
+function ball(x, y, r, spin, roll = 0, swirl = 0) {
   if (!ready(ART.ball)) return;
-  g.save(); g.translate(x, y); g.rotate(spin); g.drawImage(ART.ball, -r, -r, r * 2, r * 2); g.restore();
+  g.save(); g.translate(x, y);
+  if (roll) {
+    g.beginPath(); g.arc(0, 0, r, 0, 7); g.clip(); g.rotate(spin);
+    const off = (((roll % 1) + 1) % 1) * 2 * r;
+    g.drawImage(ART.ball, -r, -r + off, r * 2, r * 2); g.drawImage(ART.ball, -r, -r + off - 2 * r, r * 2, r * 2);
+  } else { g.rotate(spin); g.drawImage(ART.ball, -r, -r, r * 2, r * 2); }
+  g.restore();
+  if (Math.abs(swirl) > 0.25) {
+    g.save(); g.translate(x, y); g.rotate(spin * 0.6); g.strokeStyle = 'rgba(255,255,255,' + Math.min(0.75, Math.abs(swirl)) + ')'; g.lineWidth = 1.6; g.lineCap = 'round';
+    for (const a0 of [0, Math.PI]) { g.beginPath(); g.arc(0, 0, r + 3, a0, a0 + 1.2 * Math.sign(swirl), swirl < 0); g.stroke(); }
+    g.restore();
+  }
 }
 function scene() {
   if (ready(ART.bg)) g.drawImage(ART.bg, 0, 0, W, H); else { g.fillStyle = '#0d7a43'; g.fillRect(0, 0, W, H); }
@@ -459,19 +472,21 @@ function draw(now) {
   const squat = s.phase === 'perfect' ? drawPerfect(s, now, dt) : (drawKeeper(s, now, dt), 0);
   if (s.target && s.phase !== 'result' && s.phase !== 'over' && s.phase !== 'clear') crosshair(s.target, now);
   // ball: replay the simulated path
-  let bp = project(0, BR, 0), spin = 0;
+  let bp = project(0, BR, 0), spin = 0, roll = 0, swirl = 0;
   if (s.shot) {
     const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, f = ballAt(s.shot.b.path, p * s.shot.b.T);
-    bp = project(f[1], f[2], f[3]); spin = p * 10 * (s.contact.x || .5);
+    bp = project(f[1], f[2], f[3]);
+    const sec = p * s.shot.b.T;                                  // where he struck it sets how it turns in flight
+    spin = -s.contact.x * sec * 26; roll = s.contact.y * sec * 7; swirl = s.phase === 'fly' ? -s.contact.x : 0;
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
   if (landed) flashes(now);
   g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(bp.x, bp.ground, bp.r, bp.r * .3, 0, 0, 7); g.fill();
-  ball(bp.x, bp.y, bp.r, spin);
+  ball(bp.x, bp.y, bp.r, spin, roll, swirl);
   if (s.shot) for (const e of s.shot.extra) {
     const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, f = ballAt(e.b.path, p * e.b.T), q = project(f[1], f[2], f[3]);
-    g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(q.x, q.ground, q.r, q.r * .3, 0, 0, 7); g.fill(); ball(q.x, q.y, q.r, spin);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(q.x, q.ground, q.r, q.r * .3, 0, 0, 7); g.fill(); ball(q.x, q.y, q.r, spin, roll, swirl);
   }
   g.restore();
   hud(s); uiButtons();
