@@ -374,20 +374,63 @@ function sprite(im, x, y, h, o = {}) {
 function shadow(x, y, rx) { g.fillStyle = 'rgba(0,0,0,.32)'; g.beginPath(); g.ellipse(x, y, rx, rx * .22, 0, 0, 7); g.fill(); }
 // spin = turn about the viewing axis (side spin). roll = turns top-to-bottom (back/top spin), shown by scrolling the
 // panels through the ball's outline. swirl draws short arcs around a ball that is spinning sideways.
-function ball(x, y, r, spin, roll = 0, swirl = 0) {
+function ball(x, y, r, spin, roll = 0, swirl = 0, arcsOnly = false) {
   if (!ready(ART.ball)) return;
   g.save(); g.translate(x, y);
+  if (arcsOnly) { g.restore(); } else {
   if (roll) {
     g.beginPath(); g.arc(0, 0, r, 0, 7); g.clip(); g.rotate(spin);
     const off = (((roll % 1) + 1) % 1) * 2 * r;
     g.drawImage(ART.ball, -r, -r + off, r * 2, r * 2); g.drawImage(ART.ball, -r, -r + off - 2 * r, r * 2, r * 2);
   } else { g.rotate(spin); g.drawImage(ART.ball, -r, -r, r * 2, r * 2); }
-  g.restore();
+  g.restore(); }
   if (Math.abs(swirl) > 0.25) {
     g.save(); g.translate(x, y); g.rotate(spin * 0.6); g.strokeStyle = 'rgba(255,255,255,' + Math.min(0.75, Math.abs(swirl)) + ')'; g.lineWidth = 1.6; g.lineCap = 'round';
     for (const a0 of [0, Math.PI]) { g.beginPath(); g.arc(0, 0, r + 3, a0, a0 + 1.2 * Math.sign(swirl), swirl < 0); g.stroke(); }
     g.restore();
   }
+}
+// A football drawn from geometry so it can turn about any axis: twelve black pentagons sit at the corners of an
+// icosahedron, the seams between them outline the white hexagons. Camera looks along +z, so points with z < 0 face it.
+const ICO = (() => {
+  const t = (1 + Math.sqrt(5)) / 2, unit = p => { const l = Math.hypot(...p); return p.map(c => c / l); };
+  const v = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map(unit);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const corners = v.map((a, i) => {
+    const near = v.map((b, j) => j).filter(j => j !== i && dot(a, v[j]) > 0.4);
+    const e1 = unit(v[near[0]].map((c, k) => c - dot(v[near[0]], a) * a[k])), e2 = cross(a, e1);
+    near.sort((p, q) => Math.atan2(dot(v[p], e2), dot(v[p], e1)) - Math.atan2(dot(v[q], e2), dot(v[q], e1)));
+    return near.map(j => ({to: j, p: unit(a.map((c, k) => c * 2 / 3 + v[j][k] / 3))}));   // pentagon corner a third of the way to each neighbour
+  });
+  return {v, corners};
+})();
+// (wx, wy) = spin axis in view space (about the sideways axis, about the vertical axis), angle = how far it has turned.
+function ball3d(x, y, r, wx, wy, angle) {
+  const w = Math.hypot(wx, wy), kx = w ? wx / w : 0, ky = w ? wy / w : 0, c = Math.cos(angle), sn = Math.sin(angle);
+  const turn = p => {                                         // Rodrigues rotation about (kx, ky, 0)
+    const d = kx * p[0] + ky * p[1];
+    return [p[0] * c + ky * p[2] * sn + kx * d * (1 - c), p[1] * c - kx * p[2] * sn + ky * d * (1 - c), p[2] * c + (kx * p[1] - ky * p[0]) * sn];
+  };
+  g.save(); g.translate(x, y);
+  const base = g.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r); base.addColorStop(0, '#ffffff'); base.addColorStop(0.7, '#e6e9ef'); base.addColorStop(1, '#aab2c0');
+  g.beginPath(); g.arc(0, 0, r, 0, 7); g.fillStyle = base; g.fill(); g.clip();
+  const pts = ICO.corners.map(list => list.map(o => ({to: o.to, q: turn(o.p)})));
+  g.strokeStyle = 'rgba(20,24,32,.45)'; g.lineWidth = Math.max(0.6, r * 0.07); g.lineCap = 'round';
+  pts.forEach((list, i) => list.forEach(o => {                // seams between neighbouring pentagons
+    if (o.to < i) return;
+    const other = pts[o.to].find(e => e.to === i).q;
+    if (o.q[2] > 0.15 && other[2] > 0.15) return;
+    g.beginPath(); g.moveTo(o.q[0] * r, -o.q[1] * r); g.lineTo(other[0] * r, -other[1] * r); g.stroke();
+  }));
+  g.fillStyle = '#14171d';
+  pts.forEach((list, i) => {
+    if (turn(ICO.v[i])[2] > 0.35) return;                     // pentagon is on the far side
+    g.beginPath(); list.forEach((o, n) => n ? g.lineTo(o.q[0] * r, -o.q[1] * r) : g.moveTo(o.q[0] * r, -o.q[1] * r)); g.closePath(); g.fill();
+  });
+  const shade = g.createRadialGradient(-r * 0.4, -r * 0.45, r * 0.05, 0, 0, r * 1.05); shade.addColorStop(0, 'rgba(255,255,255,.38)'); shade.addColorStop(0.45, 'rgba(255,255,255,0)'); shade.addColorStop(1, 'rgba(0,0,0,.38)');
+  g.fillStyle = shade; g.fillRect(-r, -r, 2 * r, 2 * r);
+  g.restore();
+  g.strokeStyle = 'rgba(10,12,18,.55)'; g.lineWidth = 1; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke();
 }
 function scene() {
   if (ready(ART.bg)) g.drawImage(ART.bg, 0, 0, W, H); else { g.fillStyle = '#0d7a43'; g.fillRect(0, 0, W, H); }
@@ -569,22 +612,29 @@ function draw(now) {
   const squat = s.phase === 'perfect' ? drawPerfect(s, now, dt) : (drawKeeper(s, now, dt), 0);
   if (s.target && s.phase !== 'result' && s.phase !== 'over' && s.phase !== 'clear') crosshair(s.target, now);
   // ball: replay the simulated path
-  let bp = project(0, BR, 0), spin = 0, roll = 0, swirl = 0;
+  let bp = project(0, BR, 0), spin = 0, roll = 0, swirl = 0, turnX = 0, turnY = 0, turned = 0, flying = false;
   if (s.shot) {
     const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, f = ballAt(s.shot.b.path, p * s.shot.b.T);
     const out = s.phase === 'result' && s.shot.rebound ? ballAt(s.shot.rebound, dt / 1000) : null;   // after a save or the woodwork the ball comes back out
     bp = out ? project(out[1], out[2], out[3]) : project(f[1], f[2], f[3]);
     const sec = p * s.shot.b.T + (out ? dt / 1000 : 0);                                  // where he struck it sets how it turns in flight
     spin = -s.contact.x * sec * 40; roll = s.contact.y * sec * 7; swirl = s.phase === 'fly' ? -s.contact.x : 0;
+    // Spin for the eye: the real rates would strobe at 60 frames a second, so sideways spin is slowed and backspin sped up.
+    turnX = -s.contact.y * W_BACK * 1.6; turnY = -s.contact.x * W_SIDE * 0.25; turned = Math.hypot(turnX, turnY) * sec; flying = true;
+    if (s.phase === 'fly') for (let i = 3; i >= 1; i--) {         // short trail behind the ball
+      const tf = ballAt(s.shot.b.path, Math.max(0, p * s.shot.b.T - i * 0.016)), tq = project(tf[1], tf[2], tf[3]);
+      g.fillStyle = 'rgba(255,255,255,' + (0.16 - i * 0.04) + ')'; g.beginPath(); g.arc(tq.x, tq.y, tq.r * (1 - i * 0.08), 0, 7); g.fill();
+    }
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
   if (landed) flashes(now);
   g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(bp.x, bp.ground, bp.r, bp.r * .3, 0, 0, 7); g.fill();
-  ball(bp.x, bp.y, bp.r, spin, roll, swirl);
+  if (flying) { ball3d(bp.x, bp.y, bp.r, turnX, turnY, turned); if (Math.abs(swirl) > 0.25) ball(bp.x, bp.y, bp.r, spin, 0, swirl, true); }
+  else ball(bp.x, bp.y, bp.r, spin, roll, swirl);
   if (s.shot) for (const e of s.shot.extra) {
     const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, f = ballAt(e.b.path, p * e.b.T), q = project(f[1], f[2], f[3]);
-    g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(q.x, q.ground, q.r, q.r * .3, 0, 0, 7); g.fill(); ball(q.x, q.y, q.r, spin, roll, swirl);
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(q.x, q.ground, q.r, q.r * .3, 0, 0, 7); g.fill(); ball3d(q.x, q.y, q.r, turnX, turnY, turned);
   }
   g.restore();
   hud(s); uiButtons();
