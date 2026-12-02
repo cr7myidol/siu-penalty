@@ -12,12 +12,12 @@
 </style>
 </head>
 <body>
-<canvas id="c" width="480" height="640" aria-label="Penalty shootout game: pick a target, pick where to strike the ball, then stop the power gauge"></canvas>
-<p>1 Aim · 2 Strike point · 3 Power · score 3 of 5 to reach the next stage · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
+<canvas id="c" width="480" height="640" aria-label="Penalty shootout game: pick a target, pick where to strike the ball, then hold and release to set power"></canvas>
+<p>1 Aim · 2 Strike point · 3 Hold to charge, release to shoot · score 3 of 5 to reach the next stage · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
 <script>
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 const GOAL = {x: 90, y: 110, w: 300, h: 130}, SPOT = {x: 240, y: 500}, KICKS = 5;
-const PAD = {x: 240, y: 400, r: 78};            // strike-point picker
+const PAD = {x: 385, y: 420, r: 66};            // strike-point picker
 const BAR = {x: 70, y: 585, w: 340, h: 22};     // power gauge
 const SWEET = [0.6, 0.8], NEED = 3;            // goals out of KICKS to clear a stage
 const img = src => Object.assign(new Image(), {src});
@@ -73,7 +73,7 @@ const level = stage => ({
   read: Math.min(0.85, 0.42 + 0.07 * (stage - 1)),
   react: Math.max(0.18, 0.28 - 0.02 * (stage - 1)),
   speed: Math.min(6.5, 5.5 + 0.25 * (stage - 1)),
-  gaugeMs: 420 / (1 + 0.15 * (stage - 1)),
+  fillMs: 1100 / (1 + 0.12 * (stage - 1)),             // hold time for a full gauge
 });
 const ARM = 0.75, HANDS = 1.1;                                  // reach without moving, resting hand height
 // He can stop the ball only if his hands can travel to the crossing point before the ball gets there.
@@ -99,13 +99,13 @@ function keeper(b, stage, rnd = Math.random) {
   const first = () => 0, corner = {x: 3.3, y: 0.3, T: clean.T}, mid = {x: 1.8, y: 0.9, T: clean.T};
   console.assert(!keeper(corner, 1, first).saved && keeper(mid, 1, first).saved && !keeper(mid, 1, () => 0.99).saved, 'keeper reach');
   console.assert(keeper({...corner, T: 0.75}, 1, first).saved, 'slow shot to the corner gets saved');
-  console.assert(level(5).read > level(1).read && level(5).speed > level(1).speed && level(5).react < level(1).react && level(99).read <= 0.85, 'stage scaling');
+  console.assert(level(5).read > level(1).read && level(5).speed > level(1).speed && level(5).react < level(1).react && level(5).fillMs < level(1).fillMs && level(99).read <= 0.85, 'stage scaling');
 })();
 
 let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (e) {}
-function startStage(stage) { state = {phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null}; t0 = performance.now(); }
+function startStage(stage) { state = {phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
 const reset = () => startStage(1);
-const gauge = now => 0.5 - 0.5 * Math.cos((now - t0) / level(state.stage).gaugeMs);   // 0..1 back and forth
+const gauge = now => state.charging ? Math.min(1, Math.max(0, (now - t0) / level(state.stage).fillMs)) : 0;   // fills while the pointer is held
 const SLOW = 1.3;                                               // playback slow-down so the flight is readable
 
 function click(px, py, now) {
@@ -119,14 +119,34 @@ function click(px, py, now) {
     const dx = (px - PAD.x) / PAD.r, dy = (py - PAD.y) / PAD.r;
     if (Math.hypot(dx, dy) > 1) return;
     s.contact = {x: dx, y: dy}; s.phase = 'power'; t0 = now;
-  } else if (s.phase === 'power') {
-    s.power = gauge(now);
-    const b = fly(launch(toMetres(s.target.x, s.target.y), s.contact, s.power)), res = outcome(b);
-    const k = keeper(b, s.stage), saved = res === 'ON' && k.saved;
-    s.shot = {b, k, saved, goal: res === 'ON' && !saved, ms: b.T * 1000 * SLOW,
-              kmh: Math.round((V_MIN + V_SPAN * s.power) * 3.6), msg: saved ? 'SAVED!' : res === 'ON' ? 'SIUUUUU!' : res};
-    s.phase = 'fly'; t0 = now;
+  } else if (s.phase === 'power' && !s.charging) {
+    s.charging = true; t0 = now;                               // pointer down starts the charge
   }
+}
+// Pointer up: the kick goes with whatever the gauge reached.
+function release(now) {
+  const s = state;
+  if (s.phase !== 'power' || !s.charging) return;
+  s.power = gauge(now); s.charging = false;
+  const b = fly(launch(toMetres(s.target.x, s.target.y), s.contact, s.power)), res = outcome(b);
+  const k = keeper(b, s.stage), saved = res === 'ON' && k.saved;
+  s.shot = {b, k, saved, goal: res === 'ON' && !saved, ms: b.T * 1000 * SLOW,
+            kmh: Math.round((V_MIN + V_SPAN * s.power) * 3.6), msg: saved ? 'SAVED!' : res === 'ON' ? 'SIUUUUU!' : res};
+  s.phase = 'fly'; t0 = now;
+}
+// Noise-free flight for the current choices, drawn as a dotted guide. Before charging it assumes a sweet-spot strike.
+function preview(s, now) {
+  let c = s.contact;
+  if (!c && s.hover) { const dx = (s.hover.x - PAD.x) / PAD.r, dy = (s.hover.y - PAD.y) / PAD.r; if (Math.hypot(dx, dy) <= 1) c = {x: dx, y: dy}; }
+  const power = s.charging ? gauge(now) : (SWEET[0] + SWEET[1]) / 2;
+  const b = fly(launch(toMetres(s.target.x, s.target.y), c || {x: 0, y: 0}, power, () => 0.5));
+  const res = outcome(b), col = res === 'ON' ? '254,190,16' : '239,68,68';
+  for (let i = 0; i < b.path.length; i += 6) {
+    const f = b.path[i], q = project(f[1], f[2], f[3]);
+    g.fillStyle = 'rgba(' + col + ',' + (0.35 + 0.5 * i / b.path.length) + ')'; g.beginPath(); g.arc(q.x, q.y, 2.5, 0, 7); g.fill();
+  }
+  const e = project(b.x, b.y, DIST);
+  g.strokeStyle = 'rgb(' + col + ')'; g.lineWidth = 2; g.beginPath(); g.arc(e.x, e.y, 7, 0, 7); g.stroke();
 }
 function finishKick(now) {
   const s = state;
@@ -237,13 +257,12 @@ function crosshair(t, now) {
   g.moveTo(t.x - r - 6, t.y); g.lineTo(t.x + r + 6, t.y); g.moveTo(t.x, t.y - r - 6); g.lineTo(t.x, t.y + r + 6); g.stroke();
 }
 function contactPad(s) {
-  g.fillStyle = 'rgba(4,10,26,.72)'; rr(PAD.x - 150, PAD.y - 100, 300, 200, 18); g.fill();
+  g.fillStyle = 'rgba(4,10,26,.72)'; rr(PAD.x - 86, PAD.y - 92, 172, 190, 16); g.fill();
   ball(PAD.x, PAD.y, PAD.r, 0);
   g.strokeStyle = 'rgba(254,190,16,.8)'; g.lineWidth = 1.5; g.setLineDash([5, 5]);
   g.beginPath(); g.moveTo(PAD.x - PAD.r, PAD.y); g.lineTo(PAD.x + PAD.r, PAD.y); g.moveTo(PAD.x, PAD.y - PAD.r); g.lineTo(PAD.x, PAD.y + PAD.r); g.stroke(); g.setLineDash([]);
   g.font = '12px Arial'; g.fillStyle = '#dbe5f7'; g.textAlign = 'center';
-  g.fillText('TOP · low drive', PAD.x, PAD.y - PAD.r - 8); g.fillText('UNDER · lift', PAD.x, PAD.y + PAD.r + 18);
-  g.textAlign = 'left'; g.fillText('curve', PAD.x - 146, PAD.y + 4); g.textAlign = 'right'; g.fillText('curve', PAD.x + 146, PAD.y + 4);
+  g.fillText('TOP · low  |  SIDE · curl', PAD.x, PAD.y - PAD.r - 8); g.fillText('UNDER · lift', PAD.x, PAD.y + PAD.r + 18);
   if (s.contact) { g.fillStyle = '#ef4444'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(PAD.x + s.contact.x * PAD.r, PAD.y + s.contact.y * PAD.r, 8, 0, 7); g.fill(); g.stroke(); }
 }
 function powerBar(v) {
@@ -286,8 +305,8 @@ function draw(now) {
   hud(s);
   g.textAlign = 'center';
   if (s.phase === 'aim') hint('1 · Click where to aim');
-  else if (s.phase === 'contact') { contactPad(s); hint('2 · Click where to strike the ball'); }
-  else if (s.phase === 'power') { contactPad(s); powerBar(gauge(now)); hint('3 · Click to set power'); }
+  else if (s.phase === 'contact') { contactPad(s); preview(s, now); hint('2 · Click where to strike the ball'); }
+  else if (s.phase === 'power') { contactPad(s); preview(s, now); powerBar(gauge(now)); hint('3 · Hold to charge, release to shoot'); }
   else if (s.phase === 'result') {
     g.font = (s.msg.length > 9 ? 38 : 50) + 'px "Arial Black",Arial'; g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)'; g.strokeText(s.msg, 240, 345);
     g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(s.msg, 240, 345);
@@ -316,10 +335,10 @@ function draw(now) {
   requestAnimationFrame(draw);
 }
 
-cv.addEventListener('pointerdown', e => {
-  const r = cv.getBoundingClientRect();
-  click((e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height, performance.now());
-});
+const at = e => { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height}; };
+cv.addEventListener('pointerdown', e => { const q = at(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} click(q.x, q.y, performance.now()); });
+cv.addEventListener('pointermove', e => { state.hover = at(e); });
+for (const ev of ['pointerup', 'pointercancel']) cv.addEventListener(ev, () => release(performance.now()));
 reset(); requestAnimationFrame(draw);
 </script>
 </body>
