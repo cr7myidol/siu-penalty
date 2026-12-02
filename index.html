@@ -20,58 +20,93 @@ const GOAL = {x: 90, y: 110, w: 300, h: 130}, SPOT = {x: 240, y: 500}, KICKS = 5
 const PAD = {x: 240, y: 400, r: 78};            // strike-point picker
 const BAR = {x: 70, y: 585, w: 340, h: 22};     // power gauge
 const SWEET = [0.6, 0.8], NEED = 3;            // goals out of KICKS to clear a stage
-const DIVE_X = [GOAL.x + 85, 240, GOAL.x + 215]; // keeper end position per zone
 const img = src => Object.assign(new Image(), {src});
 const kickerHead = img('kicker.jpg'), keeperHead = img('keeper.jpg');
 let state, t0;
 
-// Where the ball ends up. contact: -1..1 on each axis (y>0 = under the ball). power: 0..1.
-// Under the ball lifts it, side contact bends it the other way, off-centre and off-sweet power add scatter.
-function resolveShot(target, contact, power, rnd = Math.random) {
-  const off = Math.hypot(contact.x, contact.y);
-  const miss = Math.max(0, Math.max(SWEET[0] - power, power - SWEET[1]));
-  const scatter = 14 + 12 * off + 150 * miss;
-  const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * scatter;
-  const overhit = Math.max(0, power - 0.88) * 420;
-  return {
-    x: target.x - contact.x * 28 + Math.cos(a) * r,
-    y: Math.min(GOAL.y + GOAL.h - 6, target.y - contact.y * 38 - overhit + Math.sin(a) * r),
-  };
+// ---------- physics (SI units: metres, seconds). x = sideways, y = up, z = towards goal ----------
+const GW = 3.66, GH = 2.44, DIST = 11, BR = 0.11;            // half goal width, bar height, spot distance, ball radius
+const G = 9.81, DRAG = 0.0133, CURL = 0.35, LIFT = 0.15;     // drag = ½ρCdA/m for a size-5 ball; spin terms tuned to ~0.8 m of bend over 11 m
+const V_MIN = 12, V_SPAN = 20, V_REF = 26;                    // gauge 0..1 -> 12..32 m/s; aim assumes a clean 26 m/s strike
+const MX = GOAL.w / (GW * 2), MY = GOAL.h / GH;               // px per metre on the goal plane
+const toMetres = (px, py) => ({x: (px - 240) / MX, y: (GOAL.y + GOAL.h - py) / MY});
+const gauss = rnd => (rnd() + rnd() + rnd() + rnd() - 2) * 1.73;
+
+// Kick -> launch velocity and spin. contact: -1..1 on the ball face (x>0 = right side, y>0 = underneath).
+function launch(target, contact, power, rnd = Math.random) {
+  const T = DIST / (V_REF * 0.97);                            // flight time the aim is solved for
+  const yaw0 = Math.atan2(target.x / T, DIST / T);
+  const pitch0 = Math.atan2((target.y - BR + 0.5 * G * T * T) / T, Math.hypot(target.x / T, DIST / T));
+  const off = Math.hypot(contact.x, contact.y), over = Math.max(0, power - SWEET[1]);
+  const sigma = (0.9 + 2.2 * off + 12 * over) * Math.PI / 180;  // dispersion grows with mis-hit and over-hit
+  const yaw = yaw0 + gauss(rnd) * sigma;
+  const pitch = pitch0 + gauss(rnd) * sigma + (contact.y * 7 + over * 30) * Math.PI / 180; // under the ball / leaning back sends it up
+  const v = V_MIN + V_SPAN * power;
+  return {vx: v * Math.sin(yaw) * Math.cos(pitch), vy: v * Math.sin(pitch), vz: v * Math.cos(yaw) * Math.cos(pitch),
+          side: -contact.x, back: contact.y};                // right-side contact curls left; under-contact gives backspin
 }
-// Weak shots give the keeper time (longer reach), hard shots cut it.
-// Each stage the keeper reads the shot more often, reaches further, and the gauge runs faster.
+// Integrate gravity + air drag + spin (Magnus) until the ball crosses the goal line. Returns the path and crossing point.
+function fly(k) {
+  let x = 0, y = BR, z = 0, {vx, vy, vz} = k, t = 0; const dt = 1 / 240, path = [[0, 0, BR, 0]];
+  while (z < DIST && t < 3) {
+    const sp = Math.hypot(vx, vy, vz);
+    vx += (-DRAG * sp * vx + k.side * CURL * sp) * dt;
+    vy += (-DRAG * sp * vy + k.back * LIFT * sp - G) * dt;
+    vz += (-DRAG * sp * vz) * dt;
+    x += vx * dt; y += vy * dt; z += vz * dt; t += dt;
+    if (y < BR) { y = BR; vy = -vy * 0.55; vx *= 0.9; vz *= 0.9; }   // bounce off the turf
+    path.push([t, x, y, z]);
+  }
+  return {path, x, y, T: t, reached: z >= DIST};
+}
+function outcome(b) {
+  if (!b.reached) return 'SHORT!';
+  const ax = Math.abs(b.x);
+  if (b.y > GH + BR) return 'OVER THE BAR!';
+  if (ax > GW + BR) return 'WIDE!';
+  if (b.y > GH - BR && ax < GW + BR) return 'CROSSBAR!';
+  if (ax > GW - BR) return 'POST!';
+  return 'ON';
+}
+// Keeper per stage: how often he reads the side early, how late he reacts otherwise, how fast he covers ground.
 const level = stage => ({
-  read: Math.min(0.88, 0.5 + 0.07 * (stage - 1)),
-  reach: Math.min(1.36, 1 + 0.06 * (stage - 1)),
+  read: Math.min(0.85, 0.42 + 0.07 * (stage - 1)),
+  react: Math.max(0.18, 0.28 - 0.02 * (stage - 1)),
+  speed: Math.min(6.5, 5.5 + 0.25 * (stage - 1)),
   gaugeMs: 420 / (1 + 0.15 * (stage - 1)),
 });
-const reachFor = (power, stage = 1) => 78 * (1.35 - 0.6 * power) * level(stage).reach;
-function keeperZone(ballX, stage = 1, rnd = Math.random) {
-  const right = ballX < 190 ? 0 : ballX > 290 ? 2 : 1;
-  return rnd() < level(stage).read ? right : (right + 1 + Math.floor(rnd() * 2)) % 3;
+const ARM = 0.75, HANDS = 1.1;                                  // reach without moving, resting hand height
+// He can stop the ball only if his hands can travel to the crossing point before the ball gets there.
+function keeper(b, stage, rnd = Math.random) {
+  const L = level(stage), u = rnd(), central = Math.abs(b.x) < 0.7;
+  const mode = u < L.read ? 'read' : u < L.read + (1 - L.read) * 0.45 ? 'react' : 'wrong';
+  const side = Math.sign(b.x) || (rnd() < 0.5 ? -1 : 1);
+  const reach = mode === 'wrong' ? 0 : ARM + L.speed * Math.max(0, b.T - (mode === 'read' ? 0.08 : L.react));
+  const d = Math.hypot(b.x, b.y - HANDS);
+  const pSave = Math.min(1, Math.max(0, (reach - d) / 0.3 + 0.5));   // fingertip zone at the edge of his reach
+  const kx = mode === 'wrong' ? -side * 2.4 : central ? b.x : side * Math.min(Math.abs(b.x), reach);
+  return {mode, reach, d, saved: rnd() < pSave, kx, ky: mode === 'wrong' ? 0.6 : b.y};
 }
-function isSaved(ball, zone, power, stage = 1) {
-  const topGap = zone === 1 ? 8 : 20;           // top corners stay out of reach on a dive
-  const d = (ball.x - DIVE_X[zone]) * (zone - 1); // >0 = beyond him on the diving side, <0 = behind him
-  const reach = reachFor(power, stage);
-  return (zone === 1 ? Math.abs(ball.x - DIVE_X[1]) < reach : d < reach && d > -reach * 0.5) && ball.y > GOAL.y + topGap;
-}
-const inGoal = b => b.x > GOAL.x + 4 && b.x < GOAL.x + GOAL.w - 4 && b.y > GOAL.y + 4;
 
 (function selfCheck() {
-  const mid = () => 0, c0 = {x: 0, y: 0}, t = {x: 240, y: 200};
-  const flat = resolveShot(t, c0, 0.7, mid), chip = resolveShot(t, {x: 0, y: 1}, 0.7, mid), wild = resolveShot(t, c0, 1, mid);
-  console.assert(Math.abs(flat.x - 240) < 6 && chip.y < flat.y - 30 && wild.y < flat.y - 40, 'shot model');
-  console.assert(reachFor(0.2) > reachFor(0.7) && reachFor(0.7) > reachFor(1), 'reach vs power');
-  console.assert(isSaved({x: 170, y: 200}, 0, 0.7) && !isSaved({x: 95, y: 200}, 0, 0.7) && !isSaved({x: 170, y: 120}, 0, 0.7) && !isSaved({x: 170, y: 200}, 2, 0.7), 'save model');
-  console.assert(keeperZone(100, 1, () => 0.1) === 0 && keeperZone(100, 1, () => 0.9) !== 0 && keeperZone(100, 9, () => 0.8) === 0, 'keeper read');
-  console.assert(level(5).read > level(1).read && reachFor(0.7, 5) > reachFor(0.7, 1) && level(5).gaugeMs < level(1).gaugeMs && level(99).read <= 0.88, 'stage scaling');
+  const zero = () => 0.5, c0 = {x: 0, y: 0}, t = {x: 2, y: 1.2};
+  const clean = fly(launch(t, c0, 0.7, zero)), weak = fly(launch(t, c0, 0.2, zero));
+  const under = fly(launch(t, {x: 0, y: 0.8}, 0.7, zero)), right = fly(launch(t, {x: 0.8, y: 0}, 0.7, zero)), smash = fly(launch(t, c0, 1, zero));
+  console.assert(Math.abs(clean.x - 2) < 0.25 && Math.abs(clean.y - 1.2) < 0.25, 'clean strike lands near the aim point');
+  console.assert(weak.T > clean.T && weak.y < clean.y, 'weak shot is slower and drops');
+  console.assert(under.y > clean.y + 0.5 && right.x < clean.x - 0.4 && smash.y > clean.y + 0.5, 'contact point and over-hit move the ball');
+  console.assert(outcome({reached: true, x: 0, y: 3}) === 'OVER THE BAR!' && outcome({reached: true, x: 4, y: 1}) === 'WIDE!' && outcome({reached: true, x: 3.6, y: 1}) === 'POST!' && outcome({reached: true, x: 3, y: 0.3}) === 'ON', 'goal frame');
+  const first = () => 0, corner = {x: 3.3, y: 0.3, T: clean.T}, mid = {x: 1.8, y: 0.9, T: clean.T};
+  console.assert(!keeper(corner, 1, first).saved && keeper(mid, 1, first).saved && !keeper(mid, 1, () => 0.99).saved, 'keeper reach');
+  console.assert(keeper({...corner, T: 0.75}, 1, first).saved, 'slow shot to the corner gets saved');
+  console.assert(level(5).read > level(1).read && level(5).speed > level(1).speed && level(5).react < level(1).react && level(99).read <= 0.85, 'stage scaling');
 })();
 
 let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (e) {}
 function startStage(stage) { state = {phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null}; t0 = performance.now(); }
 const reset = () => startStage(1);
 const gauge = now => 0.5 - 0.5 * Math.cos((now - t0) / level(state.stage).gaugeMs);   // 0..1 back and forth
+const SLOW = 1.3;                                               // playback slow-down so the flight is readable
 
 function click(px, py, now) {
   const s = state;
@@ -86,10 +121,10 @@ function click(px, py, now) {
     s.contact = {x: dx, y: dy}; s.phase = 'power'; t0 = now;
   } else if (s.phase === 'power') {
     s.power = gauge(now);
-    const ball = resolveShot(s.target, s.contact, s.power), zone = keeperZone(ball.x, s.stage);
-    const on = inGoal(ball), saved = on && isSaved(ball, zone, s.power, s.stage);
-    s.shot = {ball, zone, saved, goal: on && !saved, ms: 720 - 380 * s.power,
-              msg: saved ? 'SAVED!' : on ? 'SIUUUUU!' : ball.y <= GOAL.y + 4 ? 'OVER THE BAR!' : 'WIDE!'};
+    const b = fly(launch(toMetres(s.target.x, s.target.y), s.contact, s.power)), res = outcome(b);
+    const k = keeper(b, s.stage), saved = res === 'ON' && k.saved;
+    s.shot = {b, k, saved, goal: res === 'ON' && !saved, ms: b.T * 1000 * SLOW,
+              kmh: Math.round((V_MIN + V_SPAN * s.power) * 3.6), msg: saved ? 'SAVED!' : res === 'ON' ? 'SIUUUUU!' : res};
     s.phase = 'fly'; t0 = now;
   }
 }
@@ -97,6 +132,14 @@ function finishKick(now) {
   const s = state;
   s.kick++; s.marks.push(s.shot.goal); if (s.shot.goal) s.goals++;
   s.msg = s.shot.msg; s.phase = 'result'; t0 = now;
+}
+// World point -> canvas, with a simple depth scale so the ball shrinks as it travels.
+function project(x, y, z) {
+  const t = Math.min(1, z / DIST), sc = 1.7 - 0.7 * t, ground = 512 - (512 - (GOAL.y + GOAL.h)) * Math.pow(t, 0.85);
+  return {x: 240 + x * MX * sc, y: ground - y * MY * sc, r: 14 - 7.5 * t, ground};
+}
+function ballAt(path, sec) {
+  return path[Math.max(0, Math.min(path.length - 1, Math.floor(sec * 240)))];   // frame time can sit just before the click time
 }
 
 // ---------- drawing ----------
@@ -130,7 +173,6 @@ function player(image, x, y, o) {
   g.restore();
 }
 function ball(x, y, r, spin) {
-  g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.ellipse(x, y + r, r, r * .3, 0, 0, 7); g.fill();
   g.save(); g.translate(x, y); g.rotate(spin);
   const grd = g.createRadialGradient(-r * .3, -r * .3, r * .1, 0, 0, r); grd.addColorStop(0, '#fff'); grd.addColorStop(1, '#cfd6e2');
   g.beginPath(); g.arc(0, 0, r, 0, 7); g.fillStyle = grd; g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#111'; g.stroke();
@@ -221,19 +263,17 @@ function draw(now) {
   // keeper
   let kx = 240 + Math.sin(now / 380) * 34, tilt = 0, arms = 1.2 + Math.sin(now / 250) * .2, ky = GOAL.y + 58;
   if (s.shot) {
-    const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, e = 1 - (1 - p) * (1 - p), dir = s.shot.zone - 1;
-    kx = 240 + (DIVE_X[s.shot.zone] - 240) * e; tilt = dir * 1.15 * e; arms = 1.2 + 1.7 * e; ky = GOAL.y + 58 + Math.abs(dir) * 22 * e;
+    const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, e = 1 - (1 - p) * (1 - p), k = s.shot.k;
+    kx = 240 + k.kx * MX * e; tilt = Math.max(-1.25, Math.min(1.25, k.kx / 2.2)) * e; arms = 1.2 + 1.7 * e;
+    ky = GOAL.y + 58 + (Math.abs(tilt) * 26 - (k.ky - HANDS) * MY * 0.55) * e;
   }
   player(keeperHead, kx, ky, {scale: 1.1, tilt, arms, kit: '#22c55e', kitShade: '#15803d', trim: '#111827', shorts: '#111827', socks: '#22c55e', gloves: '#f8fafc', num: '1'});
-  if (s.target && s.phase !== 'result' && s.phase !== 'over') crosshair(s.target, now);
-  // ball
-  let bx = SPOT.x, by = SPOT.y, br = 14, spin = 0;
+  if (s.target && s.phase !== 'result' && s.phase !== 'over' && s.phase !== 'clear') crosshair(s.target, now);
+  // ball: replay the simulated path
+  let bp = project(0, BR, 0), spin = 0;
   if (s.shot) {
-    const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, end = s.shot.ball;
-    const cx = (SPOT.x + end.x) / 2 + s.contact.x * 110, cy = (SPOT.y + end.y) / 2 - 40 - Math.max(0, s.contact.y) * 50;
-    bx = (1 - p) * (1 - p) * SPOT.x + 2 * (1 - p) * p * cx + p * p * end.x;
-    by = (1 - p) * (1 - p) * SPOT.y + 2 * (1 - p) * p * cy + p * p * end.y;
-    br = 14 - 7 * p; spin = p * 9 * (s.contact.x || .5);
+    const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, f = ballAt(s.shot.b.path, p * s.shot.b.T);
+    bp = project(f[1], f[2], f[3]); spin = p * 10 * (s.contact.x || .5);
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   // kicker
@@ -241,15 +281,17 @@ function draw(now) {
   const run = s.phase === 'fly' ? Math.min(1, dt / 160) : 0;
   player(kickerHead, 168 + run * 26, (celebrating ? 452 - Math.abs(Math.sin(dt / 160)) * 26 : 462) + run * 4,
     {scale: 1.45, arms: celebrating ? 2.5 : .45, stride: run * 6, kit: '#ffffff', kitShade: '#dfe6f2', trim: '#febe10', shorts: '#ffffff', socks: '#ffffff', num: '7'});
-  ball(bx, by, br, spin);
+  g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(bp.x, bp.ground, bp.r, bp.r * .3, 0, 0, 7); g.fill();
+  ball(bp.x, bp.y, bp.r, spin);
   hud(s);
   g.textAlign = 'center';
   if (s.phase === 'aim') hint('1 · Click where to aim');
   else if (s.phase === 'contact') { contactPad(s); hint('2 · Click where to strike the ball'); }
   else if (s.phase === 'power') { contactPad(s); powerBar(gauge(now)); hint('3 · Click to set power'); }
   else if (s.phase === 'result') {
-    g.font = '50px "Arial Black",Arial'; g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)'; g.strokeText(s.msg, 240, 345);
+    g.font = (s.msg.length > 9 ? 38 : 50) + 'px "Arial Black",Arial'; g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)'; g.strokeText(s.msg, 240, 345);
     g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(s.msg, 240, 345);
+    g.font = '16px "Arial Black",Arial'; g.fillStyle = '#fff'; g.strokeText(s.shot.kmh + ' km/h', 240, 375); g.fillText(s.shot.kmh + ' km/h', 240, 375);
     if (dt > 1400) {
       if (s.kick >= KICKS) {
         s.phase = s.goals >= NEED ? 'clear' : 'over';
@@ -268,7 +310,7 @@ function draw(now) {
     g.fillStyle = 'rgba(7,15,36,.84)'; g.fillRect(0, 54, 480, 586);
     g.fillStyle = '#febe10'; g.font = '44px "Arial Black",Arial'; g.fillText('STAGE ' + s.stage + ' CLEAR', 240, 290);
     g.fillStyle = '#fff'; g.font = '24px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS + (s.goals === KICKS ? '  PERFECT!' : ''), 240, 335);
-    g.font = '15px Arial'; g.fillText('Next: keeper reads ' + Math.round(level(s.stage + 1).read * 100) + '% of shots, longer reach, faster gauge', 240, 385);
+    g.font = '15px Arial'; g.fillText('Next: keeper reads ' + Math.round(level(s.stage + 1).read * 100) + '% of shots, dives faster, faster gauge', 240, 385);
     g.font = '16px Arial'; g.fillText('Click for stage ' + (s.stage + 1), 240, 420);
   }
   requestAnimationFrame(draw);
