@@ -234,7 +234,7 @@ function drawKeeper(s, now, dt) {
   const h = len * ART.dive.naturalHeight / ART.dive.naturalWidth;
   sprite(ART.dive, cx, cy + h / 2, h, {flip: dir < 0, rot: dir * (0.9 - k.ky) * 0.3});
 }
-// Five out of five: he runs to the goal, lifts the keeper overhead and does ten squats.
+// Five out of five: he runs to the goal, the keeper lies flat on the turf and he does ten squats over him.
 const P_RUN = 900, P_LIFT = 350, P_SQUAT = 430, P_REPS = 10, P_END = P_RUN + P_LIFT + P_SQUAT * P_REPS + 500;
 function drawPerfect(s, now, dt) {
   const at = {x: 240, y: GROUND + 8, h: 84}, kLen = 84, kH = kLen * ART.dive.naturalHeight / ART.dive.naturalWidth;
@@ -247,11 +247,13 @@ function drawPerfect(s, now, dt) {
   }
   const t = dt - P_RUN, lift = Math.min(1, t / P_LIFT), sq = Math.max(0, t - P_LIFT);
   const rep = Math.min(P_REPS, Math.floor(sq / P_SQUAT)), down = rep < P_REPS ? Math.sin((sq % P_SQUAT) / P_SQUAT * Math.PI) : 0;
-  const h = at.h * (1 - 0.24 * down), top = at.y - h;                // squat = shorter body, feet planted
-  shadow(at.x, at.y, 22);
-  sprite(ART.kicker, at.x, at.y, h, {squash: 1 + 0.12 * down});
-  const ky = (GROUND - 30) + (top - 4 - (GROUND - 30)) * lift;       // keeper rises from the turf to overhead
-  sprite(ART.dive, at.x, ky + kH / 2, kH, {rot: Math.sin(now / 90) * 0.05 * lift});
+  const h = at.h * (1 - 0.24 * down);                                 // squat = shorter body, feet planted
+  // Keeper drops flat on the turf in front of the goal and stays down while the striker squats over him.
+  const ky = GROUND + 6 - (1 - lift) * 14;
+  shadow(at.x, GROUND + 8, 30);
+  sprite(ART.dive, at.x, ky, kH, {rot: 0});
+  shadow(at.x, at.y + 6, 22);
+  sprite(ART.kicker, at.x, at.y + 6, h, {squash: 1 + 0.12 * down});
   return rep + (rep < P_REPS && sq > 0 ? 1 : 0);                     // squat number in progress (1..10)
 }
 const KICK = {x: 176, y: 548, h: 190}, CORNER = {x: 392, y: 452, k: 0.62}, RUN = 900, JUMP = 420;
