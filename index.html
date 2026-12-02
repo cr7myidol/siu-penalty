@@ -21,7 +21,7 @@ const W = 480, H = 640;                         // logical size; the canvas back
 const GOAL = {x: 125, y: 151, w: 229, h: 85}, SPOT = {x: 240, y: 516}, KICKS = 5;   // measured on art/bg.jpg
 const PAD = {x: 385, y: 420, r: 66};            // strike-point picker
 const BAR = {x: 70, y: 585, w: 340, h: 22};     // power gauge
-const SWEET = [0.6, 0.8], NEED = 3;            // goals out of KICKS to clear a stage
+const SWEET = [0.6, 0.8], NEED = 3, CRIT_RATE = 0.3, CRIT_MS = 1150;   // chance of a critical on a green-zone strike, length of its freeze            // goals out of KICKS to clear a stage
 const img = src => Object.assign(new Image(), {src});
 const ART = {bg: img('art/bg.jpg'), kicker: img('art/kicker.png?2'), siu: img('art/siu.png'), keeper: img('art/keeper.png'), dive: img('art/dive.png'), ball: img('art/ball.png'),
              low: img('art/low.png'), high: img('art/high.png'), jump: img('art/jump.png'),
@@ -33,7 +33,7 @@ const TEXT = {
   en: {stage: 'STAGE', hud: (g, n, b) => 'goals ' + g + ' · need ' + n + ' · best stage ' + b, power: 'POWER', triple: '3 BALLS', panenka: 'PANENKA', super: 'SUPER',
        aim: '1 · Click where to aim', tap: '2 · Tap the ball where you want to strike', hold: '3 · Hold the gauge for power', release: 'Release to shoot',
        padTop: 'TOP · low  |  SIDE · curl', padUnder: 'UNDER · lift', weak: 'WEAK', sweet: 'SWEET', over: 'OVER',
-       'SAVED!': 'SAVED!', 'WIDE!': 'WIDE!', 'OVER THE BAR!': 'OVER THE BAR!', 'POST!': 'POST!', 'CROSSBAR!': 'CROSSBAR!', 'SHORT!': 'SHORT!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': 'PANENKA!', goal: 'GOAL!',
+       'SAVED!': 'SAVED!', 'WIDE!': 'WIDE!', 'OVER THE BAR!': 'OVER THE BAR!', 'POST!': 'POST!', 'CROSSBAR!': 'CROSSBAR!', 'SHORT!': 'SHORT!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': 'PANENKA!', crit: 'CRITICAL!', critSub: 'UNSTOPPABLE SHOT', goal: 'GOAL!',
        perfect: '5 / 5  PERFECT!', squat: 'SQUAT', skip: 'click to skip', out: n => 'OUT AT STAGE ' + n, needed: n => 'Needed ' + n + ' goals · click to restart from stage 1',
        clear: n => 'STAGE ' + n + ' CLEAR', perfectTag: '  PERFECT!', next: p => 'Next: keeper reads ' + p + '% of shots, dives faster, faster gauge', clickNext: n => 'Click for stage ' + n,
        foot: '1 Aim (click the goal again to re-aim) · 2 Tap the strike point on the ball · 3 Hold the gauge, release to shoot · score 3 of 5 to reach the next stage',
@@ -44,11 +44,11 @@ const TEXT = {
               '4. You get 5 kicks. Score 3 or more and you go to the next stage. The keeper gets better every stage.',
               'SUPER: your next kick is four times as fast, about 400 km/h. You get it once per game. POWER: your next kick is twice as fast. 3 BALLS: three balls fly at once, two of them to random spots. You have 3 of each for the whole game.',
               'PANENKA: kicks right away with a slow chip to the middle. It goes in if the keeper dives, and he catches it if he stays. He falls for it less each time you use it.',
-              'Score all 5 in a stage for a bonus scene.', 'The speaker button turns the crowd, commentary and shout on or off.']},
+              'Score all 5 in a stage for a bonus scene.', 'Stop the gauge in the green and you may land a CRITICAL: the keeper cannot stop it.', 'The speaker button turns the crowd, commentary and shout on or off.']},
   ko: {stage: '스테이지', hud: (g, n, b) => '골 ' + g + ' · 필요 ' + n + ' · 최고 스테이지 ' + b, power: '파워', triple: '공 3개', panenka: '파넨카', super: '파파워',
        aim: '1 · 골대에서 찰 곳을 누르세요', tap: '2 · 공에서 찰 지점을 누르세요', hold: '3 · 게이지를 누르고 있으세요', release: '떼면 슛!',
        padTop: '위 · 낮게  |  옆 · 휘게', padUnder: '아래 · 띄우기', weak: '약함', sweet: '적정', over: '과함',
-       'SAVED!': '선방!', 'WIDE!': '빗나감!', 'OVER THE BAR!': '골대 위로!', 'POST!': '골포스트!', 'CROSSBAR!': '크로스바!', 'SHORT!': '못 미침!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': '파넨카!', goal: '골!',
+       'SAVED!': '선방!', 'WIDE!': '빗나감!', 'OVER THE BAR!': '골대 위로!', 'POST!': '골포스트!', 'CROSSBAR!': '크로스바!', 'SHORT!': '못 미침!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': '파넨카!', crit: '크리티컬!', critSub: '막을 수 없는 슛', goal: '골!',
        perfect: '5 / 5  퍼펙트!', squat: '스쿼트', skip: '누르면 건너뛰기', out: n => '스테이지 ' + n + ' 탈락', needed: n => n + '골이 필요했습니다 · 누르면 스테이지 1부터',
        clear: n => '스테이지 ' + n + ' 클리어', perfectTag: '  퍼펙트!', next: p => '다음: 키퍼 예측 ' + p + '%, 더 빠른 다이빙, 더 빠른 게이지', clickNext: n => '누르면 스테이지 ' + n,
        foot: '1 조준 (골대를 다시 누르면 재조준) · 2 공의 타격 지점 누르기 · 3 게이지 누르고 있다가 떼기 · 5번 중 3골이면 다음 스테이지',
@@ -59,7 +59,7 @@ const TEXT = {
               '4. 5번 찰 수 있어요. 3골 이상 넣으면 다음 스테이지로 가요. 스테이지가 오를수록 키퍼가 잘 막아요.',
               '파파워: 다음 슛이 4배 빨라져요(약 시속 400km). 한 판에 딱 한 번 쓸 수 있어요. 파워: 다음 슛이 2배 빨라져요. 공 3개: 공 3개가 한꺼번에 날아가요(2개는 아무 데나). 게임 한 판에 3개씩 있어요.',
               '파넨카: 누르면 바로 가운데로 살짝 띄워 차요. 키퍼가 옆으로 뛰면 골, 가만히 서 있으면 잡혀요. 쓸수록 키퍼가 덜 속아요.',
-              '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.', '스피커 버튼으로 관중 소리, 해설, 외침을 켜고 끌 수 있어요.']},
+              '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.', '게이지를 초록에 맞추면 가끔 크리티컬이 터져요. 키퍼가 절대 못 막아요.', '스피커 버튼으로 관중 소리, 해설, 외침을 켜고 끌 수 있어요.']},
 };
 let lang = 'en'; try { lang = localStorage.getItem('siuLang') || ((navigator.language || '').startsWith('ko') ? 'ko' : 'en'); } catch (e) {}
 const tr = (k, ...a) => { const v = TEXT[lang][k] ?? TEXT.en[k] ?? k; return typeof v === 'function' ? v(...a) : v; };
@@ -394,7 +394,8 @@ function release(now) {
   if (s.use.super) items.super--; else if (s.use.power) items.power--;
   if (s.use.triple) items.triple--;
   const b = fly(launch(aim, s.contact, s.power, Math.random, mult)), res = outcome(b);
-  const k = keeper(b, s.stage), saved = res === 'ON' && k.saved;
+  const crit = s.power >= SWEET[0] && s.power <= SWEET[1] && Math.random() < CRIT_RATE;   // critical: the keeper cannot stop it
+  const k = keeper(b, s.stage), saved = res === 'ON' && k.saved && !crit;
   // Extra balls go to random spots in the goal, not the aim point; each is stopped only if it meets his body or hands.
   const extra = !s.use.triple ? [] : [0, 1].map(() => {
     const eb = fly(launch({x: (Math.random() * 2 - 1) * (GW - 0.4), y: 0.2 + Math.random() * (GH - 0.6)}, s.contact, s.power, Math.random, mult));
@@ -402,10 +403,49 @@ function release(now) {
     return {b: eb, goal: outcome(eb) === 'ON' && !(touch === 'body' || (touch === 'hand' && Math.random() < k.pHold))};
   });
   const goal = (res === 'ON' && !saved) || extra.some(e => e.goal);
-  s.shot = {b, k, saved, goal, extra, ms: b.T * 1000 * SLOW,
+  const shot = {b, k, saved, goal, extra, crit, mult, ms: b.T * 1000 * SLOW * (crit ? 0.6 : 1),
             kmh: Math.round((V_MIN + V_SPAN * s.power) * mult * 3.6), msg: goal ? 'SIUUUUU!' : saved ? 'SAVED!' : res === 'ON' ? 'SAVED!' : res,
             rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null};
-  s.phase = 'fly'; t0 = now; SFX.kick(mult);
+  if (!crit) { s.shot = shot; s.phase = 'fly'; t0 = now; SFX.kick(mult); return; }
+  // Critical: the picture freezes and cracks before the ball leaves.
+  s.pending = shot; s.phase = 'crit'; t0 = now;
+  SFX.tone('square', 2400, 300, 0.22, 0.35); SFX.swell(0.6, 0.004, 0.3, 5200); SFX.tone('sine', 90, 40, 0.5, 0.9);
+  try { if (navigator.vibrate) navigator.vibrate([60, 40, 120]); } catch (e) {}
+}
+// Screen-shatter overlay for the critical freeze: cracks run out from the ball, the face cuts in, the frame steps like stop motion.
+function critOverlay(dt) {
+  const u = Math.min(1, dt / CRIT_MS), step = Math.floor(dt / 95), cx = KICK.x + 60, cy = KICK.y - 30;
+  g.fillStyle = 'rgba(4,6,14,' + (0.55 * Math.min(1, dt / 120)) + ')'; g.fillRect(0, 0, W, H);
+  if (dt < 110) { g.fillStyle = 'rgba(255,255,255,' + (1 - dt / 110) + ')'; g.fillRect(0, 0, W, H); }
+  const rnd = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
+  const reach = Math.min(1, dt / 260);
+  for (let i = 0; i < 16; i++) {                                 // jagged cracks
+    let a = i / 16 * Math.PI * 2 + rnd(i) * 0.3, x = cx, y = cy; const len = (220 + rnd(i + 40) * 420) * reach;
+    g.beginPath(); g.moveTo(x, y);
+    for (let d = 0, j = 0; d < len; j++) { const seg = 22 + rnd(i * 9 + j) * 38; a += (rnd(i * 13 + j + 5) - 0.5) * 0.7; x += Math.cos(a) * seg; y += Math.sin(a) * seg; d += seg; g.lineTo(x, y); }
+    g.strokeStyle = 'rgba(255,255,255,.92)'; g.lineWidth = 2.4 - rnd(i + 3) * 1.2; g.stroke();
+    g.strokeStyle = 'rgba(120,200,255,.35)'; g.lineWidth = 5; g.stroke();
+  }
+  for (let r = 1; r <= 3; r++) {                                 // rings of broken glass around the impact
+    g.beginPath();
+    for (let i = 0; i <= 16; i++) { const a = i / 16 * Math.PI * 2, rr2 = r * 46 * reach * (0.8 + rnd(r * 20 + i % 16) * 0.5); i ? g.lineTo(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2) : g.moveTo(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2); }
+    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.2; g.stroke();
+  }
+  g.restore();
+  if (ready(ART.face)) {                                         // his face cuts in, stepping closer frame by frame
+    const r = 62 + Math.min(4, step) * 9, x = 240 + (step % 2 ? 3 : -3), y = 190;
+    g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.clip(); g.drawImage(ART.face, x - r, y - r, r * 2, r * 2);
+    g.fillStyle = 'rgba(255,60,40,.18)'; g.fillRect(x - r, y - r, 2 * r, 2 * r); g.restore();
+    g.lineWidth = 6; g.strokeStyle = '#ef4444'; g.beginPath(); g.arc(x, y, r + 3, 0, 7); g.stroke();
+    g.lineWidth = 2; g.strokeStyle = '#fff'; g.beginPath(); g.arc(x, y, r + 8, 0, 7); g.stroke();
+  }
+  const pop = 1 + 0.25 * Math.max(0, 1 - dt / 200) + (step % 2) * 0.03;
+  g.save(); g.translate(240, 318); g.rotate(-0.06); g.scale(pop, pop); g.textAlign = 'center';
+  g.font = '46px "Arial Black",Arial'; g.lineWidth = 8; g.strokeStyle = '#1a0505'; g.strokeText(tr('crit'), 0, 0);
+  g.fillStyle = '#ef4444'; g.fillText(tr('crit'), 0, 0); g.fillStyle = 'rgba(255,230,120,.9)'; g.fillText(tr('crit'), -2, -2);
+  g.font = '15px "Arial Black",Arial'; g.lineWidth = 4; g.strokeText(tr('critSub'), 0, 26); g.fillStyle = '#fff'; g.fillText(tr('critSub'), 0, 26);
+  g.restore();
 }
 // Noise-free flight for the current choices, drawn as a dotted guide. Before charging it assumes a sweet-spot strike.
 function preview(s, now) {
@@ -580,6 +620,7 @@ function drawPerfect(s, now, dt) {
 const KICK = {x: 176, y: 548, h: 190}, CORNER = {x: 392, y: 452, k: 0.62}, RUN = 900, JUMP = 420;
 // After a goal he runs to the corner by the crowd, jumps with a half turn and lands arms down. Returns true once landed.
 function drawKicker(s, dt) {
+  if (s.phase === 'crit') { const st = Math.min(3, Math.floor(dt / 240)); shadow(KICK.x + 8 * st, KICK.y, 34); sprite(ART.kick, KICK.x + 8 * st, KICK.y, KICK.h * (1 + 0.02 * st)); return false; }   // frozen strike, advancing in steps
   if (s.phase === 'fly') { const u = Math.min(1, dt / 110); shadow(KICK.x + 30 * u, KICK.y, 34); sprite(ART.kick, KICK.x + 30 * u, KICK.y, KICK.h * 1.04); return false; }   // follow-through pose, stepping into the ball
   // Off the frame or off target (not a save): he drops to his knees and cries.
   if (s.phase === 'result' && !s.shot.goal && !s.shot.saved) {
@@ -691,7 +732,9 @@ function powerBar(v) {
 }
 
 function draw(now) {
-  const s = state, dt = now - t0;
+  const s = state;
+  if (s.phase === 'crit' && now - t0 >= CRIT_MS) { s.shot = s.pending; s.pending = null; s.phase = 'fly'; t0 = now; SFX.kick(s.shot.mult * 1.6); SFX.swell(0.5, 0.05, 1.2, 1400); }
+  const dt = now - t0;
   const shake = s.phase === 'result' && s.shot.goal && dt > RUN + JUMP && dt < RUN + JUMP + 260 ? Math.sin(dt / 18) * 3 : 0;
   let zoom = 1, fx = 240;
   if (s.shot && (s.phase === 'fly' || s.phase === 'result')) {
@@ -717,6 +760,10 @@ function draw(now) {
       const tf = ballAt(s.shot.b.path, Math.max(0, p * s.shot.b.T - i * 0.016)), tq = project(tf[1], tf[2], tf[3]);
       g.fillStyle = 'rgba(255,255,255,' + (0.16 - i * 0.04) + ')'; g.beginPath(); g.arc(tq.x, tq.y, tq.r * (1 - i * 0.08), 0, 7); g.fill();
     }
+    if (s.phase === 'fly' && s.shot.crit) for (let i = 8; i >= 1; i--) {   // critical: a burning tail
+      const tf = ballAt(s.shot.b.path, Math.max(0, p * s.shot.b.T - i * 0.012)), tq = project(tf[1], tf[2], tf[3]);
+      g.fillStyle = 'rgba(255,' + (90 + i * 18) + ',40,' + (0.5 - i * 0.05) + ')'; g.beginPath(); g.arc(tq.x, tq.y, tq.r * (1.5 - i * 0.1), 0, 7); g.fill();
+    }
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
@@ -731,6 +778,7 @@ function draw(now) {
   g.restore();
   hud(s); uiButtons();
   if (landed) faceCam(dt - RUN - JUMP);
+  if (s.phase === 'crit') critOverlay(dt);
   if (['aim', 'contact', 'power'].includes(s.phase)) itemButtons(s);
   g.textAlign = 'center';
   if (s.phase === 'aim') hint(tr('aim'));
