@@ -23,7 +23,7 @@ const PAD = {x: 385, y: 420, r: 66};            // strike-point picker
 const BAR = {x: 70, y: 585, w: 340, h: 22};     // power gauge
 const SWEET = [0.6, 0.8], NEED = 3, CRIT_RATE = 0.3, CRIT_MS = 1150;   // chance of a critical on a green-zone strike, length of its freeze            // goals out of KICKS to clear a stage
 const img = src => Object.assign(new Image(), {src});
-const ART = {bg: img('art/bg.jpg'), kicker: img('art/kicker.png?2'), siu: img('art/siu.png'), keeper: img('art/keeper.png'), dive: img('art/dive.png'), ball: img('art/ball.png'),
+const ART = {bg: img('art/bg.jpg'), glass: [img('art/glass1.jpg'), img('art/glass2.jpg'), img('art/glass3.jpg')], kicker: img('art/kicker.png?2'), siu: img('art/siu.png'), keeper: img('art/keeper.png'), dive: img('art/dive.png'), ball: img('art/ball.png'),
              low: img('art/low.png'), high: img('art/high.png'), jump: img('art/jump.png'),
              kneel: img('art/kneel.png'), kick: img('art/kick.png'), run: [img('art/run1.png'), img('art/run2.png')], face: img('art/face.jpg')};
 let state, t0;
@@ -417,22 +417,25 @@ function critOverlay(dt) {
   const u = Math.min(1, dt / CRIT_MS), step = Math.floor(dt / 95), cx = KICK.x + 60, cy = KICK.y - 30;
   g.fillStyle = 'rgba(4,6,14,' + (0.55 * Math.min(1, dt / 120)) + ')'; g.fillRect(0, 0, W, H);
   if (dt < 110) { g.fillStyle = 'rgba(255,255,255,' + (1 - dt / 110) + ')'; g.fillRect(0, 0, W, H); }
-  const rnd = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
-  g.save(); g.lineCap = 'round'; g.lineJoin = 'round';
-  const reach = Math.min(1, dt / 260);
-  for (let i = 0; i < 16; i++) {                                 // jagged cracks
-    let a = i / 16 * Math.PI * 2 + rnd(i) * 0.3, x = cx, y = cy; const len = (220 + rnd(i + 40) * 420) * reach;
-    g.beginPath(); g.moveTo(x, y);
-    for (let d = 0, j = 0; d < len; j++) { const seg = 22 + rnd(i * 9 + j) * 38; a += (rnd(i * 13 + j + 5) - 0.5) * 0.7; x += Math.cos(a) * seg; y += Math.sin(a) * seg; d += seg; g.lineTo(x, y); }
-    g.strokeStyle = 'rgba(255,255,255,.92)'; g.lineWidth = 2.4 - rnd(i + 3) * 1.2; g.stroke();
-    g.strokeStyle = 'rgba(120,200,255,.35)'; g.lineWidth = 5; g.stroke();
+  // Glass frames (AI-generated, white cracks on black, drawn with the screen blend so black adds nothing): the crack
+  // starts, spreads, then the pane bursts and the shards step outwards frame by frame.
+  const FRAMES = [[0, 1, 0.9], [1, 1, 0.9], [1, 1.12, 1], [2, 1, 1], [2, 1.07, 1], [2, 1.15, 0.95], [2, 1.24, 0.85]];
+  const fr = FRAMES[Math.min(FRAMES.length - 1, Math.floor(dt / 130))], im = ART.glass[fr[0]], ix = [0.312, 0.312, 0.312][fr[0]], iy = [0.641, 0.609, 0.609][fr[0]];
+  if (ready(im)) {
+    const w = 768 * fr[1], h = 1024 * fr[1], jx = (step % 2 ? 2 : -2), jy = (step % 3 - 1) * 2;
+    g.save(); g.globalCompositeOperation = 'screen'; g.globalAlpha = fr[2];
+    g.drawImage(im, cx - ix * w + jx, cy - iy * h + jy, w, h); g.restore();
+  } else {                                                       // images not loaded yet: plain crack lines
+    const rnd = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }, reach = Math.min(1, dt / 260);
+    g.save(); g.lineCap = 'round'; g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 2;
+    for (let i = 0; i < 16; i++) {
+      let a = i / 16 * Math.PI * 2 + rnd(i) * 0.3, x = cx, y = cy; const len = (220 + rnd(i + 40) * 420) * reach;
+      g.beginPath(); g.moveTo(x, y);
+      for (let d = 0, j = 0; d < len; j++) { const seg = 22 + rnd(i * 9 + j) * 38; a += (rnd(i * 13 + j + 5) - 0.5) * 0.7; x += Math.cos(a) * seg; y += Math.sin(a) * seg; d += seg; g.lineTo(x, y); }
+      g.stroke();
+    }
+    g.restore();
   }
-  for (let r = 1; r <= 3; r++) {                                 // rings of broken glass around the impact
-    g.beginPath();
-    for (let i = 0; i <= 16; i++) { const a = i / 16 * Math.PI * 2, rr2 = r * 46 * reach * (0.8 + rnd(r * 20 + i % 16) * 0.5); i ? g.lineTo(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2) : g.moveTo(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2); }
-    g.strokeStyle = 'rgba(255,255,255,.55)'; g.lineWidth = 1.2; g.stroke();
-  }
-  g.restore();
   if (ready(ART.face)) {                                         // his face cuts in, stepping closer frame by frame
     const r = 62 + Math.min(4, step) * 9, x = 240 + (step % 2 ? 3 : -3), y = 190;
     g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.clip(); g.drawImage(ART.face, x - r, y - r, r * 2, r * 2);
