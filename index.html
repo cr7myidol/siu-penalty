@@ -26,7 +26,7 @@ let state, t0;
 
 // ---------- physics (SI units: metres, seconds). x = sideways, y = up, z = towards goal ----------
 const GW = 3.66, GH = 2.44, DIST = 11, BR = 0.11;            // half goal width, bar height, spot distance, ball radius
-const G = 9.81, DRAG = 0.0133, CURL = 0.35, LIFT = 0.15;     // drag = ½ρCdA/m for a size-5 ball; spin terms tuned to ~0.8 m of bend over 11 m
+const G = 9.81, DRAG = 0.015, BOUNCE = 0.62, CURL = 0.35, LIFT = 0.15; // drag and bounce as in the open-source GameplayFootball ball model; spin terms tuned to ~0.8 m of bend over 11 m
 const V_MIN = 12, V_SPAN = 20, V_REF = 26;                    // gauge 0..1 -> 12..32 m/s; aim assumes a clean 26 m/s strike
 const MX = GOAL.w / (GW * 2), MY = GOAL.h / GH;               // px per metre on the goal plane
 const toMetres = (px, py) => ({x: (px - 240) / MX, y: (GOAL.y + GOAL.h - py) / MY});
@@ -54,7 +54,7 @@ function fly(k) {
     vy += (-DRAG * sp * vy + k.back * LIFT * sp - G) * dt;
     vz += (-DRAG * sp * vz) * dt;
     x += vx * dt; y += vy * dt; z += vz * dt; t += dt;
-    if (y < BR) { y = BR; vy = -vy * 0.55; vx *= 0.9; vz *= 0.9; }   // bounce off the turf
+    if (y < BR) { y = BR; vy = -vy * BOUNCE; vx *= 0.9; vz *= 0.9; }   // bounce off the turf
     path.push([t, x, y, z]);
   }
   return {path, x, y, T: t, reached: z >= DIST};
