@@ -82,17 +82,22 @@ function showHelp() {
 
 // ---------- physics (SI units: metres, seconds). x = sideways, y = up, z = towards goal ----------
 const GW = 3.66, GH = 2.44, DIST = 11, BR = 0.11;            // half goal width, bar height, spot distance, ball radius
-const G = 9.81, DRAG = 0.015, BOUNCE = 0.62, CURL = 1.8, LIFT = 0.15; // drag and bounce as in the open-source GameplayFootball ball model; side spin is exaggerated for the screen: a full-edge strike swings out about a metre from the straight line and back
+const G = 9.81, DRAG = 0.015, BOUNCE = 0.62;                  // drag and bounce constants from the open-source GameplayFootball ball model
+// Swerve (Magnus effect), ported from the same engine: acceleration = 0.3 * S(v) * (v̂ × -ω), with ω in rad/s and a
+// strength curve S(v) that rises to a peak near 37 m/s and fades towards 70 m/s, so a 400 km/h ball barely bends.
+const swerveAt = v => Math.pow(Math.sin(Math.min(1, v / 70) * Math.PI * 0.94), 2.6);
+const W_SIDE = 140, W_BACK = 15;                                // spin a full-edge strike puts on the ball (rad/s): sideways, and back/top
 const V_MIN = 12, V_SPAN = 20, V_REF = 26;                    // gauge 0..1 -> 12..32 m/s; aim assumes a clean 26 m/s strike
 const MX = GOAL.w / (GW * 2), MY = GOAL.h / GH;               // px per metre on the goal plane
 const toMetres = (px, py) => ({x: (px - 240) / MX, y: (GOAL.y + GOAL.h - py) / MY});
 const gauss = rnd => (rnd() + rnd() + rnd() + rnd() - 2) * 1.73;
 
 // Kick -> launch velocity and spin. contact: -1..1 on the ball face (x>0 = right side, y>0 = underneath).
+const BEND_FIT = 1.1;                                           // drag stretches the flight a little, so the ball bends slightly more than the frictionless estimate
 function launch(target, contact, power, rnd = Math.random, mult = 1) {
   const T = DIST / (V_REF * mult * 0.97);                            // flight time the aim is solved for
   // A curled ball is started outside the line and bends back onto the target, so the aim point still means where it ends up.
-  const bend = 0.55 * -contact.x * CURL * V_REF * mult * T * T;
+  const bend = 0.5 * 0.3 * swerveAt(V_REF * mult) * (-contact.x * W_SIDE) * T * T * BEND_FIT;
   const yaw0 = Math.atan2((target.x - bend) / T, DIST / T);
   const pitch0 = Math.atan2((target.y - BR + 0.5 * G * T * T) / T, Math.hypot(target.x / T, DIST / T));
   const off = Math.hypot(contact.x, contact.y), over = Math.max(0, power - SWEET[1]);
@@ -101,16 +106,17 @@ function launch(target, contact, power, rnd = Math.random, mult = 1) {
   const pitch = pitch0 + gauss(rnd) * sigma + (contact.y * 7 + over * 30) * Math.PI / 180; // under the ball / leaning back sends it up
   const v = (V_MIN + V_SPAN * power) * mult;
   return {vx: v * Math.sin(yaw) * Math.cos(pitch), vy: v * Math.sin(pitch), vz: v * Math.cos(yaw) * Math.cos(pitch),
-          side: -contact.x, back: contact.y};                // right-side contact curls left; under-contact gives backspin
+          wy: -contact.x * W_SIDE, wx: -contact.y * W_BACK, side: -contact.x, back: contact.y};                // right-side contact curls left; under-contact gives backspin
 }
 // Integrate gravity + air drag + spin (Magnus) until the ball crosses the goal line. Returns the path and crossing point.
 function fly(k) {
   let x = 0, y = BR, z = 0, {vx, vy, vz} = k, t = 0; const dt = 1 / 240, path = [[0, 0, BR, 0]];
   while (z < DIST && t < 3) {
     const sp = Math.hypot(vx, vy, vz);
-    vx += (-DRAG * sp * vx + k.side * CURL * sp) * dt;
-    vy += (-DRAG * sp * vy + k.back * LIFT * sp - G) * dt;
-    vz += (-DRAG * sp * vz) * dt;
+    const m = 0.3 * swerveAt(sp) / sp;                          // v̂ × -ω with ω = (wx, wy, 0)
+    vx += (-DRAG * sp * vx + m * vz * k.wy) * dt;
+    vy += (-DRAG * sp * vy - m * vz * k.wx - G) * dt;
+    vz += (-DRAG * sp * vz + m * (vy * k.wx - vx * k.wy)) * dt;
     x += vx * dt; y += vy * dt; z += vz * dt; t += dt;
     if (y < BR) { y = BR; vy = -vy * BOUNCE; vx *= 0.9; vz *= 0.9; }   // bounce off the turf
     path.push([t, x, y, z]);
@@ -216,7 +222,7 @@ function keeperVsPanenka(b, stage, rnd = Math.random, used = 0) {
   console.assert(weak.T > clean.T && weak.y < clean.y, 'weak shot is slower and drops');
   console.assert(under.y > clean.y + 0.5 && smash.y > clean.y + 0.5, 'contact point and over-hit move the ball');
   const midOf = f => f.path[Math.floor(f.path.length / 2)][1];
-  console.assert(midOf(right) - midOf(clean) > 0.6 && Math.abs(right.x - 2) < 0.6, 'a strike on the right side starts out to the right and curls back to the aim point');
+  console.assert(midOf(right) - midOf(clean) > 0.4 && Math.abs(right.x - 2) < 0.4, 'a strike on the right side starts out to the right and curls back to the aim point');
   console.assert(outcome({reached: true, x: 0, y: 3}) === 'OVER THE BAR!' && outcome({reached: true, x: 4, y: 1}) === 'WIDE!' && outcome({reached: true, x: 3.6, y: 1}) === 'POST!' && outcome({reached: true, x: 3, y: 0.3}) === 'ON', 'goal frame');
   const first = () => 0, corner = {x: 3.3, y: 0.3, T: clean.T}, mid = {x: 1.8, y: 0.9, T: clean.T};
   const G1 = {strategy: 'guess', pick: 1}, W = {strategy: 'watch'};
@@ -294,8 +300,8 @@ function click(px, py, now) {
 }
 // Panenka: no aiming, no gauge. He chips it at the middle straight away.
 function panenka(now) {
-  const s = state, aim = {x: (Math.random() - 0.5) * 0.6, y: 1.5};
-  const b = fly(launch(aim, {x: 0, y: 0.7}, 0.7, Math.random, 12 / V_REF)), res = outcome(b);   // struck underneath so it floats in at chest height
+  const s = state, aim = {x: (Math.random() - 0.5) * 0.6, y: 1.9};
+  const b = fly(launch(aim, {x: 0, y: 0.9}, 0.7, Math.random, 12 / V_REF)), res = outcome(b);   // struck underneath so it floats in at chest height
   const k = keeperVsPanenka(b, s.stage, Math.random, panenkaUsed++), saved = res === 'ON' && k.saved, goal = res === 'ON' && !saved;
   s.target = {x: 240 + aim.x * MX, y: GOAL.y + GOAL.h - aim.y * MY}; s.contact = {x: 0, y: 0.9}; s.charging = false;
   s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res, rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null};
@@ -569,7 +575,7 @@ function draw(now) {
     const out = s.phase === 'result' && s.shot.rebound ? ballAt(s.shot.rebound, dt / 1000) : null;   // after a save or the woodwork the ball comes back out
     bp = out ? project(out[1], out[2], out[3]) : project(f[1], f[2], f[3]);
     const sec = p * s.shot.b.T + (out ? dt / 1000 : 0);                                  // where he struck it sets how it turns in flight
-    spin = -s.contact.x * sec * 26; roll = s.contact.y * sec * 7; swirl = s.phase === 'fly' ? -s.contact.x : 0;
+    spin = -s.contact.x * sec * 40; roll = s.contact.y * sec * 7; swirl = s.phase === 'fly' ? -s.contact.x : 0;
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
