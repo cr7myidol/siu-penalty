@@ -30,7 +30,7 @@ let state, t0;
 
 // ---------- text (English / Korean) ----------
 const TEXT = {
-  en: {stage: 'STAGE', hud: (g, n, b) => 'goals ' + g + ' · need ' + n + ' · best stage ' + b, power: 'POWER', triple: '3 BALLS', panenka: 'PANENKA',
+  en: {stage: 'STAGE', hud: (g, n, b) => 'goals ' + g + ' · need ' + n + ' · best stage ' + b, power: 'POWER', triple: '3 BALLS', panenka: 'PANENKA', super: 'SUPER',
        aim: '1 · Click where to aim', tap: '2 · Tap the ball where you want to strike', hold: '3 · Hold the gauge for power', release: 'Release to shoot',
        padTop: 'TOP · low  |  SIDE · curl', padUnder: 'UNDER · lift', weak: 'WEAK', sweet: 'SWEET', over: 'OVER',
        'SAVED!': 'SAVED!', 'WIDE!': 'WIDE!', 'OVER THE BAR!': 'OVER THE BAR!', 'POST!': 'POST!', 'CROSSBAR!': 'CROSSBAR!', 'SHORT!': 'SHORT!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': 'PANENKA!', goal: 'GOAL!',
@@ -42,10 +42,10 @@ const TEXT = {
               '2. Tap the big ball. Tap the middle for a straight shot. Tap under it and the ball flies higher. Tap a side and it bends.',
               '3. Press and hold the long colour bar at the bottom. Let go when the marker is in the GREEN part. Too little is slow and easy to save. Too much flies over the goal.',
               '4. You get 5 kicks. Score 3 or more and you go to the next stage. The keeper gets better every stage.',
-              'POWER: your next kick is twice as fast. 3 BALLS: three balls fly at once, two of them to random spots. You have 3 of each for the whole game.',
+              'SUPER: your next kick is four times as fast, about 400 km/h. You get it once per game. POWER: your next kick is twice as fast. 3 BALLS: three balls fly at once, two of them to random spots. You have 3 of each for the whole game.',
               'PANENKA: kicks right away with a slow chip to the middle. It goes in if the keeper dives, and he catches it if he stays. He falls for it less each time you use it.',
               'Score all 5 in a stage for a bonus scene.']},
-  ko: {stage: '스테이지', hud: (g, n, b) => '골 ' + g + ' · 필요 ' + n + ' · 최고 스테이지 ' + b, power: '파워', triple: '공 3개', panenka: '파넨카',
+  ko: {stage: '스테이지', hud: (g, n, b) => '골 ' + g + ' · 필요 ' + n + ' · 최고 스테이지 ' + b, power: '파워', triple: '공 3개', panenka: '파넨카', super: '파파워',
        aim: '1 · 골대에서 찰 곳을 누르세요', tap: '2 · 공에서 찰 지점을 누르세요', hold: '3 · 게이지를 누르고 있으세요', release: '떼면 슛!',
        padTop: '위 · 낮게  |  옆 · 휘게', padUnder: '아래 · 띄우기', weak: '약함', sweet: '적정', over: '과함',
        'SAVED!': '선방!', 'WIDE!': '빗나감!', 'OVER THE BAR!': '골대 위로!', 'POST!': '골포스트!', 'CROSSBAR!': '크로스바!', 'SHORT!': '못 미침!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': '파넨카!', goal: '골!',
@@ -57,7 +57,7 @@ const TEXT = {
               '2. 큰 공을 누르세요. 가운데를 누르면 똑바로 가요. 아래쪽을 누르면 공이 높이 뜨고, 옆을 누르면 공이 휘어요.',
               '3. 맨 아래 긴 색깔 막대를 꾹 누르고 있다가, 표시가 초록색에 왔을 때 손을 떼세요. 너무 약하면 느려서 막히고, 너무 세면 골대 위로 날아가요.',
               '4. 5번 찰 수 있어요. 3골 이상 넣으면 다음 스테이지로 가요. 스테이지가 오를수록 키퍼가 잘 막아요.',
-              '파워: 다음 슛이 2배 빨라져요. 공 3개: 공 3개가 한꺼번에 날아가요(2개는 아무 데나). 게임 한 판에 3개씩 있어요.',
+              '파파워: 다음 슛이 4배 빨라져요(약 시속 400km). 한 판에 딱 한 번 쓸 수 있어요. 파워: 다음 슛이 2배 빨라져요. 공 3개: 공 3개가 한꺼번에 날아가요(2개는 아무 데나). 게임 한 판에 3개씩 있어요.',
               '파넨카: 누르면 바로 가운데로 살짝 띄워 차요. 키퍼가 옆으로 뛰면 골, 가만히 서 있으면 잡혀요. 쓸수록 키퍼가 덜 속아요.',
               '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.']},
 };
@@ -127,27 +127,33 @@ function outcome(b) {
 // Keeper per stage: how often he reads the side early, how late he reacts otherwise, how fast he covers ground.
 const level = stage => ({
   read: Math.min(0.85, 0.42 + 0.07 * (stage - 1)),
-  react: Math.max(0.18, 0.28 - 0.02 * (stage - 1)),
-  speed: Math.min(6.5, 5.5 + 0.25 * (stage - 1)),
+  react: Math.max(0.2, 0.26 - 0.01 * (stage - 1)),   // mean time to see the ball's direction and start moving (human visual reaction, s)
+  speed: Math.min(7.6, 6.6 + 0.15 * (stage - 1)),      // top speed of his hands through a dive (m/s)
   fillMs: 1100 / (1 + 0.12 * (stage - 1)),             // hold time for a full gauge
-  guessRate: 0.55,                                     // how often he picks a side before the kick instead of watching the ball
+  guessRate: 0.55,
+  jump: Math.max(-0.15, 0.08 - 0.035 * (stage - 1)),    // when a guessing keeper sets off, relative to the kick: early stages late, later stages before the ball is struck                                     // how often he picks a side before the kick instead of watching the ball
 });
+// How far his hands travel in t seconds of diving: an explosive push-off, then top speed. Gives the far post in about 0.65 s.
+const PUSH = 20;
+const travel = (t, vmax) => t <= 0 ? 0 : t < vmax / PUSH ? 0.5 * PUSH * t * t : vmax * (t - vmax / (2 * PUSH));
 const ARM = 0.75, HANDS = 1.1, BODY = 2.0, TORSO = 0.28, HAND_ZONE = 0.45;   // arm reach, resting hand height, hands-to-feet length, body half-width + ball, how much of him counts as hands
 // Each kick he either guesses a side before the ball is struck (moves early, may go the wrong way or stay) or watches
-// the ball and reacts (always the right way, but late). His hands travel from rest towards a point at his speed for
+// the ball and reacts (always the right way, but only after a human reaction time, which varies kick to kick, so a
+// fast ball is already most of the way there). His hands travel from rest towards a point at his speed for
 // the time he has; his body trails behind them. The ball is stopped only if its crossing point actually meets that
 // body: torso and legs always block it, hands hold it with a probability.
 function keeper(b, stage, rnd = Math.random, o = {}) {
   const L = level(stage), zone = b.x < -0.9 ? -1 : b.x > 0.9 ? 1 : 0;
   const strategy = o.strategy || (rnd() < L.guessRate ? 'guess' : 'watch');
-  let aim = {x: b.x, y: b.y}, tStart = L.react, mode = 'react';
+  const reaction = Math.min(0.36, Math.max(0.17, L.react + gauss(rnd) * 0.025));
+  let aim = {x: b.x, y: b.y}, tStart = reaction, mode = 'react';
   if (strategy === 'guess') {
     const pick = o.pick !== undefined ? o.pick : rnd() < L.read ? zone : [-1, 0, 1].filter(z => z !== zone)[rnd() < 0.5 ? 0 : 1];
-    if (pick === zone) { tStart = 0.08; mode = 'read'; }
-    else if (pick === 0) { tStart = L.react + 0.12; mode = 'react'; }           // stood his ground, then had to go late
-    else { aim = {x: pick * 2.4, y: 0.6}; tStart = 0.08; mode = 'wrong'; }        // committed to the other side
+    if (pick === zone) { tStart = L.jump; mode = 'read'; }
+    else if (pick === 0) { tStart = reaction + 0.12; mode = 'react'; }           // stood his ground, then had to go late
+    else { aim = {x: pick * 2.4, y: 0.6}; tStart = L.jump; mode = 'wrong'; }        // committed to the other side
   }
-  const reach = ARM + L.speed * Math.max(0, b.T - tStart);
+  const reach = ARM + travel(b.T - tStart, L.speed);
   const ax = aim.x, ay = aim.y - HANDS, dist = Math.hypot(ax, ay), go = Math.min(dist, reach), ux = dist ? ax / dist : 0, uy = dist ? ay / dist : 0;
   const H = {x: ux * go, y: HANDS + uy * go}, standing = go < 1.0;
   const F = standing ? {x: H.x, y: 0} : {x: H.x - ux * BODY, y: Math.max(0.15, H.y - uy * BODY)};
@@ -223,14 +229,18 @@ function keeperVsPanenka(b, stage, rnd = Math.random, used = 0) {
   console.assert(keeper({...corner, T: 0.75}, 1, first, G1).saved, 'slow shot to the corner gets saved');
   const fast = fly(launch(t, c0, 0.7, zero, 2));
   console.assert(fast.T < clean.T * 0.6 && Math.abs(fast.x - 2) < 0.3 && Math.abs(fast.y - 1.2) < 0.3, 'x2 power halves the flight time and stays on target');
+  const superShot = fly(launch(t, c0, 0.7, zero, 4));
+  console.assert(superShot.T < 0.14 && Math.abs(superShot.x - 2) < 0.4 && Math.abs(superShot.y - 1.2) < 0.4, 'x4 shot arrives in about a tenth of a second, still on target');
+  console.assert(level(5).jump < level(1).jump && level(9).jump >= -0.15, 'later keepers set off earlier');
   console.assert(level(5).read > level(1).read && level(5).speed > level(1).speed && level(5).react < level(1).react && level(5).fillMs < level(1).fillMs && level(99).read <= 0.85, 'stage scaling');
 })();
 
 let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (e) {}
 // Items last for the whole game: they carry over between stages and only refill on a restart.
-let items = {power: 3, triple: 3}, panenkaUsed = 0;
-const ITEM_BTN = {panenka: {x: 10, y: 412, w: 104, h: 34, free: true}, power: {x: 10, y: 452, w: 104, h: 34}, triple: {x: 10, y: 492, w: 104, h: 34}};
-function startStage(stage) { state = {use: {power: false, triple: false}, phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
+const START_ITEMS = {power: 3, triple: 3, super: 1};
+let items = {...START_ITEMS}, panenkaUsed = 0;
+const ITEM_BTN = {super: {x: 10, y: 372, w: 104, h: 34}, panenka: {x: 10, y: 412, w: 104, h: 34, free: true}, power: {x: 10, y: 452, w: 104, h: 34}, triple: {x: 10, y: 492, w: 104, h: 34}};
+function startStage(stage) { state = {use: {power: false, triple: false, super: false}, phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
 // Stage intro clips: a YouTube video (embedded player, not a copy) shown before the stage starts. Skippable.
 const INTRO = {7: '7QIObRjTJUY'};
 function showIntro(videoId, done) {
@@ -251,7 +261,7 @@ function showIntro(videoId, done) {
   skip.addEventListener('click', close);
   wrap.append(frame, skip); document.body.append(wrap);
 }
-const reset = () => { items = {power: 3, triple: 3}; panenkaUsed = 0; startStage(1); };
+const reset = () => { items = {...START_ITEMS}; panenkaUsed = 0; startStage(1); };
 const gauge = now => state.charging ? Math.min(1, Math.max(0, (now - t0) / level(state.stage).fillMs)) : 0;   // fills while the pointer is held
 const SLOW = 1;                                                 // playback speed factor: 1 = real time
 
@@ -263,7 +273,8 @@ function click(px, py, now) {
   if (s.phase === 'perfect') { s.phase = 'clear'; t0 = now; return; }   // skip the bonus scene
   if (!s.charging && ['aim', 'contact', 'power'].includes(s.phase)) for (const key in ITEM_BTN) {
     const b = ITEM_BTN[key];
-    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { if (key === 'panenka') return panenka(now); if (items[key] > 0) s.use[key] = !s.use[key]; return; }
+    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { if (key === 'panenka') return panenka(now); if (items[key] > 0) s.use[key] = !s.use[key];
+      if (s.use[key] && key === 'super') s.use.power = false; if (s.use[key] && key === 'power') s.use.super = false; return; }
   }
   if (s.phase === 'aim') {
     if (px < GOAL.x - 30 || px > GOAL.x + GOAL.w + 30 || py < GOAL.y - 30 || py > GOAL.y + GOAL.h) return;
@@ -286,12 +297,14 @@ function panenka(now) {
   s.phase = 'fly'; t0 = now;
 }
 // Pointer up: the kick goes with whatever the gauge reached.
+// POWER doubles the strike, SUPER quadruples it (about 400 km/h at the sweet spot). They do not stack.
+const speedMult = s => s.use.super ? 4 : s.use.power ? 2 : 1;
 function release(now) {
   const s = state;
   if (s.phase !== 'power' || !s.charging) return;
   s.power = gauge(now); s.charging = false;
-  const mult = s.use.power ? 2 : 1, aim = toMetres(s.target.x, s.target.y);
-  if (s.use.power) items.power--;
+  const mult = speedMult(s), aim = toMetres(s.target.x, s.target.y);
+  if (s.use.super) items.super--; else if (s.use.power) items.power--;
   if (s.use.triple) items.triple--;
   const b = fly(launch(aim, s.contact, s.power, Math.random, mult)), res = outcome(b);
   const k = keeper(b, s.stage), saved = res === 'ON' && k.saved;
@@ -313,9 +326,9 @@ function preview(s, now) {
   if (!c && s.hover) { const dx = (s.hover.x - PAD.x) / PAD.r, dy = (s.hover.y - PAD.y) / PAD.r; if (Math.hypot(dx, dy) <= 1) c = {x: dx, y: dy}; }
   const power = s.charging ? gauge(now) : (SWEET[0] + SWEET[1]) / 2, aim = toMetres(s.target.x, s.target.y);
   {
-    const b = fly(launch(aim, c || {x: 0, y: 0}, power, () => 0.5, s.use.power ? 2 : 1));
+    const b = fly(launch(aim, c || {x: 0, y: 0}, power, () => 0.5, speedMult(s)));
     const res = outcome(b), col = res === 'ON' ? '254,190,16' : '239,68,68';
-    for (let i = 0; i < b.path.length; i += s.use.power ? 3 : 6) {
+    for (let i = 0; i < b.path.length; i += speedMult(s) > 1 ? 2 : 6) {
       const f = b.path[i], q = project(f[1], f[2], f[3]);
       g.fillStyle = 'rgba(' + col + ',' + (0.35 + 0.5 * i / b.path.length) + ')'; g.beginPath(); g.arc(q.x, q.y, 2.5, 0, 7); g.fill();
     }
@@ -326,7 +339,7 @@ function preview(s, now) {
 function finishKick(now) {
   const s = state;
   s.kick++; s.marks.push(s.shot.goal); if (s.shot.goal) s.goals++;
-  s.msg = s.shot.msg; s.phase = 'result'; t0 = now; s.use = {power: false, triple: false};
+  s.msg = s.shot.msg; s.phase = 'result'; t0 = now; s.use = {power: false, triple: false, super: false};
 }
 // World point -> canvas, with a simple depth scale so the ball shrinks as it travels.
 function project(x, y, z) {
@@ -463,7 +476,10 @@ function itemButtons(s) {
     g.globalAlpha = left > 0 ? 1 : 0.45;
     g.fillStyle = on ? '#febe10' : 'rgba(4,10,26,.82)'; rr(b.x, b.y, b.w, b.h, 9); g.fill();
     g.lineWidth = 2; g.strokeStyle = on ? '#fff' : '#febe10'; g.stroke();
-    if (key === 'power') {                                       // lightning bolt
+    if (key === 'super') {                                       // two lightning bolts
+      g.fillStyle = on ? '#0b1b3a' : '#ef4444';
+      for (const x of [b.x + 11, b.x + 20]) { g.beginPath(); g.moveTo(x + 3, cy - 11); g.lineTo(x - 5, cy + 2); g.lineTo(x - 1, cy + 2); g.lineTo(x - 4, cy + 11); g.lineTo(x + 5, cy - 3); g.lineTo(x + 1, cy - 3); g.closePath(); g.fill(); }
+    } else if (key === 'power') {                                // lightning bolt
       const x = b.x + 15; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.beginPath();
       g.moveTo(x + 3, cy - 11); g.lineTo(x - 6, cy + 2); g.lineTo(x - 1, cy + 2); g.lineTo(x - 4, cy + 11);
       g.lineTo(x + 6, cy - 3); g.lineTo(x + 1, cy - 3); g.closePath(); g.fill();
