@@ -44,7 +44,7 @@ const TEXT = {
               '4. You get 5 kicks. Score 3 or more and you go to the next stage. The keeper gets better every stage.',
               'SUPER: your next kick is four times as fast, about 400 km/h. You get it once per game. POWER: your next kick is twice as fast. 3 BALLS: three balls fly at once, two of them to random spots. You have 3 of each for the whole game.',
               'PANENKA: kicks right away with a slow chip to the middle. It goes in if the keeper dives, and he catches it if he stays. He falls for it less each time you use it.',
-              'Score all 5 in a stage for a bonus scene.']},
+              'Score all 5 in a stage for a bonus scene.', 'The speaker button turns the crowd, commentary and shout on or off.']},
   ko: {stage: '스테이지', hud: (g, n, b) => '골 ' + g + ' · 필요 ' + n + ' · 최고 스테이지 ' + b, power: '파워', triple: '공 3개', panenka: '파넨카', super: '파파워',
        aim: '1 · 골대에서 찰 곳을 누르세요', tap: '2 · 공에서 찰 지점을 누르세요', hold: '3 · 게이지를 누르고 있으세요', release: '떼면 슛!',
        padTop: '위 · 낮게  |  옆 · 휘게', padUnder: '아래 · 띄우기', weak: '약함', sweet: '적정', over: '과함',
@@ -59,11 +59,58 @@ const TEXT = {
               '4. 5번 찰 수 있어요. 3골 이상 넣으면 다음 스테이지로 가요. 스테이지가 오를수록 키퍼가 잘 막아요.',
               '파파워: 다음 슛이 4배 빨라져요(약 시속 400km). 한 판에 딱 한 번 쓸 수 있어요. 파워: 다음 슛이 2배 빨라져요. 공 3개: 공 3개가 한꺼번에 날아가요(2개는 아무 데나). 게임 한 판에 3개씩 있어요.',
               '파넨카: 누르면 바로 가운데로 살짝 띄워 차요. 키퍼가 옆으로 뛰면 골, 가만히 서 있으면 잡혀요. 쓸수록 키퍼가 덜 속아요.',
-              '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.']},
+              '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.', '스피커 버튼으로 관중 소리, 해설, 외침을 켜고 끌 수 있어요.']},
 };
 let lang = 'en'; try { lang = localStorage.getItem('siuLang') || ((navigator.language || '').startsWith('ko') ? 'ko' : 'en'); } catch (e) {}
 const tr = (k, ...a) => { const v = TEXT[lang][k] ?? TEXT.en[k] ?? k; return typeof v === 'function' ? v(...a) : v; };
-const UI_BTN = {lang: {x: 388, y: 62, w: 46, h: 24}, help: {x: 440, y: 62, w: 28, h: 24}};
+const UI_BTN = {sound: {x: 352, y: 62, w: 30, h: 24}, lang: {x: 388, y: 62, w: 46, h: 24}, help: {x: 440, y: 62, w: 28, h: 24}};
+
+// ---------- sound: everything is synthesised in the browser (no audio files) ----------
+// Crowd = filtered noise that swells, kick = a low thump, woodwork = a ring, commentary and the shout = the
+// browser's speech voice. Starts on the first click because browsers block audio before a user gesture.
+let muted = false; try { muted = localStorage.getItem('siuMuted') === '1'; } catch (e) {}
+const SFX = {ctx: null, crowd: null,
+  start() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    if (typeof AudioContext === 'undefined') return;
+    const c = this.ctx = new AudioContext(), len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.noise = buf; this.out = c.createGain(); this.out.gain.value = muted ? 0 : 1; this.out.connect(c.destination);
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;           // stadium murmur, always on
+    const band = c.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 700; band.Q.value = 0.6;
+    this.crowd = c.createGain(); this.crowd.gain.value = 0.05; src.connect(band).connect(this.crowd).connect(this.out); src.start();
+  },
+  swell(peak, attack, decay, freq) {                             // crowd rising then settling back to the murmur
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime, src = c.createBufferSource(); src.buffer = this.noise; src.loop = true;
+    const band = c.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = freq; band.Q.value = 0.5;
+    const gn = c.createGain(); gn.gain.setValueAtTime(0.0001, t); gn.gain.exponentialRampToValueAtTime(peak, t + attack); gn.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
+    src.connect(band).connect(gn).connect(this.out); src.start(t); src.stop(t + attack + decay + 0.1);
+  },
+  tone(type, f0, f1, dur, vol) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime, o = c.createOscillator(), gn = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + dur); o.connect(gn).connect(this.out); o.start(t); o.stop(t + dur + 0.02);
+  },
+  kick(mult) { this.tone('sine', 150, 45, 0.16, 0.9); this.swell(0.25 * Math.min(2, mult), 0.005, 0.07, 1800); this.swell(0.12, 0.25, 0.5, 900); },
+  goal() { this.swell(0.55, 0.25, 3.2, 1100); this.swell(0.3, 0.4, 2.6, 2400); },
+  groan() { this.swell(0.3, 0.12, 1.3, 380); },
+  wood() { this.tone('triangle', 980, 720, 0.45, 0.5); this.tone('sine', 190, 120, 0.2, 0.5); this.groan(); },
+  save() { this.tone('sine', 220, 90, 0.12, 0.6); this.groan(); },
+  say(text, o = {}) {                                              // commentary and the SIU shout through the speech voice
+    if (muted || typeof speechSynthesis === 'undefined') return;
+    const u = new SpeechSynthesisUtterance(text); u.lang = o.lang || (lang === 'ko' ? 'ko-KR' : 'en-GB'); u.rate = o.rate || 1.15; u.pitch = o.pitch || 1; u.volume = o.volume || 1;
+    if (o.cut) speechSynthesis.cancel(); speechSynthesis.speak(u);
+  },
+  setMuted(m) { muted = m; try { localStorage.setItem('siuMuted', m ? '1' : '0'); } catch (e) {} if (this.out) this.out.gain.value = m ? 0 : 1; if (m && typeof speechSynthesis !== 'undefined') speechSynthesis.cancel(); },
+};
+const pickOne = list => list[Math.floor(Math.random() * list.length)];
+const CALLS = {
+  en: {goal: ['Goal! What a penalty!', 'He scores! Unstoppable!', 'Back of the net!'], saved: ['Saved! Brilliant from the keeper!', 'The keeper guesses right!'],
+       wood: ['Off the woodwork! So close!'], miss: ['Oh, he has put it wide!', 'That is nowhere near!'], panenka: ['The Panenka! How cheeky!'], kick: ['Here he comes.', 'Steps up.']},
+  ko: {goal: ['골! 들어갔습니다!', '완벽한 페널티킥입니다!', '골망을 흔듭니다!'], saved: ['막았습니다! 키퍼의 선방!', '키퍼가 방향을 읽었어요!'],
+       wood: ['골대를 맞습니다! 아깝네요!'], miss: ['아, 빗나갑니다!', '골대를 크게 벗어납니다!'], panenka: ['파넨카! 대담합니다!'], kick: ['자, 찹니다.', '키커 나섭니다.']},
+};
+const call = kind => SFX.say(pickOne(CALLS[lang][kind] || CALLS.en[kind]), {cut: true});
 function setLang(l) { lang = l; try { localStorage.setItem('siuLang', l); } catch (e) {} const f = document.getElementById('foot'); if (f) f.textContent = tr('foot'); }
 function showHelp() {
   if (document.getElementById('help')) return;
@@ -278,7 +325,7 @@ const SLOW = 1;                                                 // playback spee
 
 function click(px, py, now) {
   const s = state;
-  for (const key in UI_BTN) { const b = UI_BTN[key]; if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return key === 'lang' ? setLang(lang === 'en' ? 'ko' : 'en') : showHelp(); }
+  for (const key in UI_BTN) { const b = UI_BTN[key]; if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return key === 'lang' ? setLang(lang === 'en' ? 'ko' : 'en') : key === 'sound' ? SFX.setMuted(!muted) : showHelp(); }
   if (s.phase === 'over') return reset();
   if (s.phase === 'clear') { const next = s.stage + 1; return INTRO[next] ? showIntro(INTRO[next], () => startStage(next)) : startStage(next); }
   if (s.phase === 'perfect') { s.phase = 'clear'; t0 = now; return; }   // skip the bonus scene
@@ -304,8 +351,8 @@ function panenka(now) {
   const b = fly(launch(aim, {x: 0, y: 0.9}, 0.7, Math.random, 12 / V_REF)), res = outcome(b);   // struck underneath so it floats in at chest height
   const k = keeperVsPanenka(b, s.stage, Math.random, panenkaUsed++), saved = res === 'ON' && k.saved, goal = res === 'ON' && !saved;
   s.target = {x: 240 + aim.x * MX, y: GOAL.y + GOAL.h - aim.y * MY}; s.contact = {x: 0, y: 0.9}; s.charging = false;
-  s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res, rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null};
-  s.phase = 'fly'; t0 = now;
+  s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res, rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null, panenka: true};
+  s.phase = 'fly'; t0 = now; SFX.kick(0.5);
 }
 // Pointer up: the kick goes with whatever the gauge reached.
 // POWER doubles the strike, SUPER quadruples it (about 400 km/h at the sweet spot). They do not stack.
@@ -329,7 +376,7 @@ function release(now) {
   s.shot = {b, k, saved, goal, extra, ms: b.T * 1000 * SLOW,
             kmh: Math.round((V_MIN + V_SPAN * s.power) * mult * 3.6), msg: goal ? 'SIUUUUU!' : saved ? 'SAVED!' : res === 'ON' ? 'SAVED!' : res,
             rebound: saved || res === 'POST!' || res === 'CROSSBAR!' ? rebound(b, k, res) : null};
-  s.phase = 'fly'; t0 = now;
+  s.phase = 'fly'; t0 = now; SFX.kick(mult);
 }
 // Noise-free flight for the current choices, drawn as a dotted guide. Before charging it assumes a sweet-spot strike.
 function preview(s, now) {
@@ -351,6 +398,11 @@ function finishKick(now) {
   const s = state;
   s.kick++; s.marks.push(s.shot.goal); if (s.shot.goal) s.goals++;
   s.msg = s.shot.msg; s.phase = 'result'; t0 = now; s.use = {power: false, triple: false, super: false};
+  const wood = s.msg === 'POST!' || s.msg === 'CROSSBAR!';
+  if (s.shot.goal) { SFX.goal(); call(s.shot.panenka ? 'panenka' : 'goal'); }
+  else if (s.shot.saved) { SFX.save(); call('saved'); }
+  else if (wood) { SFX.wood(); call('wood'); }
+  else { SFX.groan(); call('miss'); }
 }
 // World point -> canvas, with a simple depth scale so the ball shrinks as it travels.
 function project(x, y, z) {
@@ -561,7 +613,14 @@ function itemButtons(s) {
   }
 }
 function uiButtons() {
-  const l = UI_BTN.lang, h = UI_BTN.help;
+  const l = UI_BTN.lang, h = UI_BTN.help, sd = UI_BTN.sound;
+  g.fillStyle = 'rgba(4,10,26,.82)'; rr(sd.x, sd.y, sd.w, sd.h, 12); g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#febe10'; g.stroke();
+  g.fillStyle = '#fff'; g.beginPath();                          // speaker icon
+  g.moveTo(sd.x + 8, sd.y + 9); g.lineTo(sd.x + 12, sd.y + 9); g.lineTo(sd.x + 17, sd.y + 5); g.lineTo(sd.x + 17, sd.y + 19); g.lineTo(sd.x + 12, sd.y + 15); g.lineTo(sd.x + 8, sd.y + 15); g.closePath(); g.fill();
+  g.strokeStyle = muted ? '#ef4444' : '#fff'; g.lineWidth = 1.8; g.beginPath();
+  if (muted) { g.moveTo(sd.x + 19, sd.y + 8); g.lineTo(sd.x + 25, sd.y + 16); g.moveTo(sd.x + 25, sd.y + 8); g.lineTo(sd.x + 19, sd.y + 16); }
+  else { g.arc(sd.x + 17, sd.y + 12, 5, -0.9, 0.9); g.moveTo(sd.x + 23.5, sd.y + 5.5); g.arc(sd.x + 17, sd.y + 12, 9, -0.8, 0.8); }
+  g.stroke();
   g.fillStyle = 'rgba(4,10,26,.82)'; rr(l.x, l.y, l.w, l.h, 12); g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#febe10'; g.stroke();
   g.font = '11px "Arial Black",Arial'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText(lang === 'en' ? '한국어' : 'EN', l.x + l.w / 2, l.y + 16);
   g.fillStyle = '#febe10'; rr(h.x, h.y, h.w, h.h, 12); g.fill();
@@ -628,7 +687,7 @@ function draw(now) {
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
   const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
-  if (landed) flashes(now);
+  if (landed) { flashes(now); if (!s.shot.shouted) { s.shot.shouted = true; SFX.swell(0.6, 0.08, 1.8, 600); SFX.say('Siuuuuuuu!', {lang: 'es-ES', rate: 0.75, pitch: 0.6, cut: true}); } }
   g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(bp.x, bp.ground, bp.r, bp.r * .3, 0, 0, 7); g.fill();
   if (flying) { ball3d(bp.x, bp.y, bp.r, turnX, turnY, turned); if (Math.abs(swirl) > 0.25) ball(bp.x, bp.y, bp.r, spin, 0, swirl, true); }
   else ball(bp.x, bp.y, bp.r, spin, roll, swirl);
@@ -685,7 +744,7 @@ function draw(now) {
 }
 
 const at = e => { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height}; };
-cv.addEventListener('pointerdown', e => { const q = at(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} click(q.x, q.y, performance.now()); });
+cv.addEventListener('pointerdown', e => { SFX.start(); const q = at(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} click(q.x, q.y, performance.now()); });
 cv.addEventListener('pointermove', e => { state.hover = at(e); });
 for (const ev of ['pointerup', 'pointercancel']) cv.addEventListener(ev, () => release(performance.now()));
 reset(); setLang(lang); requestAnimationFrame(draw);
