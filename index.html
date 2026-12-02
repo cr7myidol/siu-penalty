@@ -13,7 +13,7 @@
 </head>
 <body>
 <canvas id="c" width="960" height="1280" aria-label="Penalty shootout game: pick a target, pick where to strike the ball, then hold and release to set power"></canvas>
-<p>1 Aim · 2 Tap the strike point on the ball · 3 Hold the gauge, release to shoot · score 3 of 5 to reach the next stage · items: POWER x2 and 3 BALLS, three each per game · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
+<p>1 Aim (click the goal again to re-aim) · 2 Tap the strike point on the ball · 3 Hold the gauge, release to shoot · score 3 of 5 to reach the next stage · items: POWER x2 and 3 BALLS, three each per game · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
 <script>
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 g.scale(2, 2);
@@ -120,6 +120,7 @@ function click(px, py, now) {
   const s = state;
   if (s.phase === 'over') return reset();
   if (s.phase === 'clear') return startStage(s.stage + 1);
+  if (s.phase === 'perfect') { s.phase = 'clear'; t0 = now; return; }   // skip the bonus scene
   if (!s.charging && ['aim', 'contact', 'power'].includes(s.phase)) for (const key in ITEM_BTN) {
     const b = ITEM_BTN[key];
     if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { if (items[key] > 0) s.use[key] = !s.use[key]; return; }
@@ -128,6 +129,7 @@ function click(px, py, now) {
     if (px < GOAL.x - 30 || px > GOAL.x + GOAL.w + 30 || py < GOAL.y - 30 || py > GOAL.y + GOAL.h) return;
     s.target = {x: px, y: py}; s.phase = 'contact';
   } else if (s.phase === 'contact' || s.phase === 'power') {
+    if (px >= GOAL.x - 30 && px <= GOAL.x + GOAL.w + 30 && py >= GOAL.y - 30 && py <= GOAL.y + GOAL.h) { s.target = {x: px, y: py}; return; }   // click the goal again to re-aim
     const dx = (px - PAD.x) / PAD.r, dy = (py - PAD.y) / PAD.r;
     if (Math.hypot(dx, dy) <= 1) { s.contact = {x: dx, y: dy}; s.phase = 'power'; return; }   // tap the ball: pick (or change) the strike point only
     const onBar = px >= BAR.x - 14 && px <= BAR.x + BAR.w + 14 && py >= BAR.y - 30 && py <= BAR.y + BAR.h + 18;
@@ -232,6 +234,26 @@ function drawKeeper(s, now, dt) {
   const h = len * ART.dive.naturalHeight / ART.dive.naturalWidth;
   sprite(ART.dive, cx, cy + h / 2, h, {flip: dir < 0, rot: dir * (0.9 - k.ky) * 0.3});
 }
+// Five out of five: he runs to the goal, lifts the keeper overhead and does ten squats.
+const P_RUN = 900, P_LIFT = 350, P_SQUAT = 430, P_REPS = 10, P_END = P_RUN + P_LIFT + P_SQUAT * P_REPS + 500;
+function drawPerfect(s, now, dt) {
+  const at = {x: 240, y: GROUND + 8, h: 84}, kLen = 84, kH = kLen * ART.dive.naturalHeight / ART.dive.naturalWidth;
+  if (dt < P_RUN) {
+    const u = dt / P_RUN, e = u * u * (3 - 2 * u), h = KICK.h + (at.h - KICK.h) * e;
+    const x = KICK.x + (at.x - 34 - KICK.x) * e, y = KICK.y + (at.y - KICK.y) * e;
+    shadow(240, GROUND + 1, 20); sprite(ART.keeper, 240, GROUND + 2, KEEPER_H);
+    shadow(x, y, h * 0.18); sprite(ART.run[Math.floor(dt / 120) % 2], x, y - Math.abs(Math.sin(dt / 76)) * 6 * h / KICK.h, h, {rot: 0.08});
+    return 0;
+  }
+  const t = dt - P_RUN, lift = Math.min(1, t / P_LIFT), sq = Math.max(0, t - P_LIFT);
+  const rep = Math.min(P_REPS, Math.floor(sq / P_SQUAT)), down = rep < P_REPS ? Math.sin((sq % P_SQUAT) / P_SQUAT * Math.PI) : 0;
+  const h = at.h * (1 - 0.24 * down), top = at.y - h;                // squat = shorter body, feet planted
+  shadow(at.x, at.y, 22);
+  sprite(ART.kicker, at.x, at.y, h, {squash: 1 + 0.12 * down});
+  const ky = (GROUND - 30) + (top - 4 - (GROUND - 30)) * lift;       // keeper rises from the turf to overhead
+  sprite(ART.dive, at.x, ky + kH / 2, kH, {rot: Math.sin(now / 90) * 0.05 * lift});
+  return rep + (rep < P_REPS && sq > 0 ? 1 : 0);                     // squat number in progress (1..10)
+}
 const KICK = {x: 176, y: 548, h: 190}, CORNER = {x: 392, y: 452, k: 0.62}, RUN = 900, JUMP = 420;
 // After a goal he runs to the corner by the crowd, jumps with a half turn and lands arms down. Returns true once landed.
 function drawKicker(s, dt) {
@@ -303,7 +325,7 @@ function draw(now) {
   const shake = s.phase === 'result' && s.shot.goal && dt > RUN + JUMP && dt < RUN + JUMP + 260 ? Math.sin(dt / 18) * 3 : 0;
   g.save(); g.translate(shake, 0);
   scene();
-  drawKeeper(s, now, dt);
+  const squat = s.phase === 'perfect' ? drawPerfect(s, now, dt) : (drawKeeper(s, now, dt), 0);
   if (s.target && s.phase !== 'result' && s.phase !== 'over' && s.phase !== 'clear') crosshair(s.target, now);
   // ball: replay the simulated path
   let bp = project(0, BR, 0), spin = 0;
@@ -312,7 +334,7 @@ function draw(now) {
     bp = project(f[1], f[2], f[3]); spin = p * 10 * (s.contact.x || .5);
     if (s.phase === 'fly' && p === 1) finishKick(now);
   }
-  const landed = drawKicker(s, dt);
+  const landed = s.phase === 'perfect' ? false : drawKicker(s, dt);
   if (landed) flashes(now);
   g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(bp.x, bp.ground, bp.r, bp.r * .3, 0, 0, 7); g.fill();
   ball(bp.x, bp.y, bp.r, spin);
@@ -340,10 +362,18 @@ function draw(now) {
       if (s.kick >= KICKS) {
         s.phase = s.goals >= NEED ? 'clear' : 'over';
         if (s.phase === 'clear' && s.stage + 1 > best) { best = s.stage + 1; try { localStorage.setItem('siuBestStage', best); } catch (e) {} }
+        if (s.goals === KICKS) Object.assign(s, {phase: 'perfect', shot: null, target: null, contact: null});
       }
       else Object.assign(s, {phase: 'aim', target: null, contact: null, shot: null});
       t0 = now;
     }
+  } else if (s.phase === 'perfect') {
+    g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)'; g.fillStyle = '#febe10';
+    g.font = '40px "Arial Black",Arial'; g.strokeText('5 / 5  PERFECT!', 240, 330); g.fillText('5 / 5  PERFECT!', 240, 330);
+    if (squat > 0) { g.font = '30px "Arial Black",Arial'; g.fillStyle = '#fff'; g.strokeText('SQUAT ' + squat + ' / ' + P_REPS, 240, 372); g.fillText('SQUAT ' + squat + ' / ' + P_REPS, 240, 372); }
+    g.font = '13px Arial'; g.fillStyle = '#fff'; g.fillText('click to skip', 240, 398);
+    flashes(now);
+    if (dt > P_END) { s.phase = 'clear'; t0 = now; }
   } else if (s.phase === 'over') {
     g.fillStyle = 'rgba(7,15,36,.84)'; g.fillRect(0, 54, 480, 586);
     g.fillStyle = '#febe10'; g.font = '64px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS, 240, 300);
