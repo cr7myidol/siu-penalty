@@ -13,7 +13,7 @@
 </head>
 <body>
 <canvas id="c" width="960" height="1280" aria-label="Penalty shootout game: pick a target, pick where to strike the ball, then hold and release to set power"></canvas>
-<p>1 Aim (click the goal again to re-aim) · 2 Tap the strike point on the ball · 3 Hold the gauge, release to shoot · score 3 of 5 to reach the next stage · items: POWER x2 and 3 BALLS, three each per game · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
+<p><span id="foot"></span> · <a href="https://github.com/cr7myidol">github.com/cr7myidol</a></p>
 <script>
 const cv = document.getElementById('c'), g = cv.getContext('2d');
 g.scale(2, 2);
@@ -24,8 +24,61 @@ const BAR = {x: 70, y: 585, w: 340, h: 22};     // power gauge
 const SWEET = [0.6, 0.8], NEED = 3;            // goals out of KICKS to clear a stage
 const img = src => Object.assign(new Image(), {src});
 const ART = {bg: img('art/bg.jpg'), kicker: img('art/kicker.png'), siu: img('art/siu.png'), keeper: img('art/keeper.png'), dive: img('art/dive.png'), ball: img('art/ball.png'),
+             low: img('art/low.png'), high: img('art/high.png'), jump: img('art/jump.png'),
              kick: img('art/kick.png'), run: [img('art/run1.png'), img('art/run2.png')], face: img('art/face.jpg')};
 let state, t0;
+
+// ---------- text (English / Korean) ----------
+const TEXT = {
+  en: {stage: 'STAGE', hud: (g, n, b) => 'goals ' + g + ' · need ' + n + ' · best stage ' + b, power: 'POWER', triple: '3 BALLS', panenka: 'PANENKA',
+       aim: '1 · Click where to aim', tap: '2 · Tap the ball where you want to strike', hold: '3 · Hold the gauge for power', release: 'Release to shoot',
+       padTop: 'TOP · low  |  SIDE · curl', padUnder: 'UNDER · lift', weak: 'WEAK', sweet: 'SWEET', over: 'OVER',
+       'SAVED!': 'SAVED!', 'WIDE!': 'WIDE!', 'OVER THE BAR!': 'OVER THE BAR!', 'POST!': 'POST!', 'CROSSBAR!': 'CROSSBAR!', 'SHORT!': 'SHORT!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': 'PANENKA!', goal: 'GOAL!',
+       perfect: '5 / 5  PERFECT!', squat: 'SQUAT', skip: 'click to skip', out: n => 'OUT AT STAGE ' + n, needed: n => 'Needed ' + n + ' goals · click to restart from stage 1',
+       clear: n => 'STAGE ' + n + ' CLEAR', perfectTag: '  PERFECT!', next: p => 'Next: keeper reads ' + p + '% of shots, dives faster, faster gauge', clickNext: n => 'Click for stage ' + n,
+       foot: '1 Aim (click the goal again to re-aim) · 2 Tap the strike point on the ball · 3 Hold the gauge, release to shoot · score 3 of 5 to reach the next stage',
+       skipBtn: 'SKIP ▶', close: 'GOT IT', helpTitle: 'How to play',
+       help: ['1. Click inside the goal. That is where you want the ball to go. Click again to change it.',
+              '2. Tap the big ball. Tap the middle for a straight shot. Tap under it and the ball flies higher. Tap a side and it bends.',
+              '3. Press and hold the long colour bar at the bottom. Let go when the marker is in the GREEN part. Too little is slow and easy to save. Too much flies over the goal.',
+              '4. You get 5 kicks. Score 3 or more and you go to the next stage. The keeper gets better every stage.',
+              'POWER: your next kick is twice as fast. 3 BALLS: three balls fly at once, two of them to random spots. You have 3 of each for the whole game.',
+              'PANENKA: kicks right away with a slow chip to the middle. It goes in if the keeper dives, and he catches it if he stays.',
+              'Score all 5 in a stage for a bonus scene.']},
+  ko: {stage: '스테이지', hud: (g, n, b) => '골 ' + g + ' · 필요 ' + n + ' · 최고 스테이지 ' + b, power: '파워', triple: '공 3개', panenka: '파넨카',
+       aim: '1 · 골대에서 찰 곳을 누르세요', tap: '2 · 공에서 찰 지점을 누르세요', hold: '3 · 게이지를 누르고 있으세요', release: '떼면 슛!',
+       padTop: '위 · 낮게  |  옆 · 휘게', padUnder: '아래 · 띄우기', weak: '약함', sweet: '적정', over: '과함',
+       'SAVED!': '선방!', 'WIDE!': '빗나감!', 'OVER THE BAR!': '골대 위로!', 'POST!': '골포스트!', 'CROSSBAR!': '크로스바!', 'SHORT!': '못 미침!', 'SIUUUUU!': 'SIUUUUU!', 'PANENKA!': '파넨카!', goal: '골!',
+       perfect: '5 / 5  퍼펙트!', squat: '스쿼트', skip: '누르면 건너뛰기', out: n => '스테이지 ' + n + ' 탈락', needed: n => n + '골이 필요했습니다 · 누르면 스테이지 1부터',
+       clear: n => '스테이지 ' + n + ' 클리어', perfectTag: '  퍼펙트!', next: p => '다음: 키퍼 예측 ' + p + '%, 더 빠른 다이빙, 더 빠른 게이지', clickNext: n => '누르면 스테이지 ' + n,
+       foot: '1 조준 (골대를 다시 누르면 재조준) · 2 공의 타격 지점 누르기 · 3 게이지 누르고 있다가 떼기 · 5번 중 3골이면 다음 스테이지',
+       skipBtn: '건너뛰기 ▶', close: '알겠어요', helpTitle: '게임 방법',
+       help: ['1. 골대 안을 누르세요. 거기가 공을 보내고 싶은 곳이에요. 다시 누르면 바꿀 수 있어요.',
+              '2. 큰 공을 누르세요. 가운데를 누르면 똑바로 가요. 아래쪽을 누르면 공이 높이 뜨고, 옆을 누르면 공이 휘어요.',
+              '3. 맨 아래 긴 색깔 막대를 꾹 누르고 있다가, 표시가 초록색에 왔을 때 손을 떼세요. 너무 약하면 느려서 막히고, 너무 세면 골대 위로 날아가요.',
+              '4. 5번 찰 수 있어요. 3골 이상 넣으면 다음 스테이지로 가요. 스테이지가 오를수록 키퍼가 잘 막아요.',
+              '파워: 다음 슛이 2배 빨라져요. 공 3개: 공 3개가 한꺼번에 날아가요(2개는 아무 데나). 게임 한 판에 3개씩 있어요.',
+              '파넨카: 누르면 바로 가운데로 살짝 띄워 차요. 키퍼가 옆으로 뛰면 골, 가만히 서 있으면 잡혀요.',
+              '한 스테이지에서 5골을 다 넣으면 보너스 장면이 나와요.']},
+};
+let lang = 'en'; try { lang = localStorage.getItem('siuLang') || ((navigator.language || '').startsWith('ko') ? 'ko' : 'en'); } catch (e) {}
+const tr = (k, ...a) => { const v = TEXT[lang][k] ?? TEXT.en[k] ?? k; return typeof v === 'function' ? v(...a) : v; };
+const UI_BTN = {lang: {x: 388, y: 62, w: 46, h: 24}, help: {x: 440, y: 62, w: 28, h: 24}};
+function setLang(l) { lang = l; try { localStorage.setItem('siuLang', l); } catch (e) {} const f = document.getElementById('foot'); if (f) f.textContent = tr('foot'); }
+function showHelp() {
+  if (document.getElementById('help')) return;
+  const wrap = document.createElement('div'); wrap.id = 'help';
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:10;background:rgba(3,8,20,.9);display:flex;align-items:center;justify-content:center;padding:16px';
+  const box = document.createElement('div');
+  box.style.cssText = 'max-width:440px;max-height:90vh;overflow:auto;background:#0b1b3a;border:2px solid #febe10;border-radius:14px;padding:18px 20px;font:15px/1.6 Arial,sans-serif;color:#fff';
+  const h = document.createElement('h2'); h.textContent = tr('helpTitle'); h.style.cssText = 'margin:0 0 8px;color:#febe10;font:22px "Arial Black",Arial';
+  box.append(h);
+  for (const line of tr('help')) { const p = document.createElement('p'); p.textContent = line; p.style.cssText = 'margin:0 0 9px;font:15px/1.6 Arial,sans-serif;color:#fff;text-align:left'; box.append(p); }
+  const b = document.createElement('button'); b.textContent = tr('close');
+  b.style.cssText = 'margin-top:6px;font:15px "Arial Black",Arial;padding:9px 24px;border-radius:999px;border:2px solid #febe10;background:#00529f;color:#fff;cursor:pointer';
+  b.addEventListener('click', () => wrap.remove()); wrap.addEventListener('click', e => { if (e.target === wrap) wrap.remove(); });
+  box.append(b); wrap.append(box); document.body.append(wrap);
+}
 
 // ---------- physics (SI units: metres, seconds). x = sideways, y = up, z = towards goal ----------
 const GW = 3.66, GH = 2.44, DIST = 11, BR = 0.11;            // half goal width, bar height, spot distance, ball radius
@@ -86,9 +139,22 @@ function keeper(b, stage, rnd = Math.random) {
   const side = Math.sign(b.x) || (rnd() < 0.5 ? -1 : 1);
   const reach = mode === 'wrong' ? 0 : ARM + L.speed * Math.max(0, b.T - (mode === 'read' ? 0.08 : L.react));
   const d = Math.hypot(b.x, b.y - HANDS);
-  const pSave = Math.min(1, Math.max(0, (reach - d) / 0.3 + 0.5));   // fingertip zone at the edge of his reach
   const kx = mode === 'wrong' ? -side * 2.4 : central ? b.x : side * Math.min(Math.abs(b.x), reach);
-  return {mode, reach, d, saved: rnd() < pSave, kx, ky: mode === 'wrong' ? 0.6 : b.y};
+  // Getting there is not the same as holding it: a ball at his body is nearly always stopped, a ball he only reaches
+  // with outstretched hands is a coin flip that gets worse the faster it comes and the further he had to stretch.
+  let pSave = 0;
+  if (reach > 0 && d <= reach + 0.15) {
+    const stretch = Math.min(1, d / Math.max(reach, 0.01)), speed = DIST / b.T;
+    pSave = d < 0.55 ? 0.95 : Math.min(0.9, Math.max(0.25, 0.92 - 0.3 * stretch - 0.012 * Math.max(0, speed - 18)));
+    if (d > reach - 0.15) pSave *= Math.max(0, (reach + 0.15 - d) / 0.3);   // fingertips at the very edge
+  }
+  return {mode, reach, d, pSave, saved: rnd() < pSave, kx, ky: mode === 'wrong' ? 0.6 : b.y};
+}
+// Panenka: a slow chip down the middle. It only works if he commits to a dive, and better keepers wait more often.
+const panenkaDive = stage => Math.max(0.4, 0.75 - 0.05 * (stage - 1));
+function keeperVsPanenka(b, stage, rnd = Math.random) {
+  const dives = rnd() < panenkaDive(stage), side = rnd() < 0.5 ? -1 : 1;
+  return {mode: dives ? 'wrong' : 'read', reach: 0, d: 0, pSave: dives ? 0 : 1, saved: !dives, kx: dives ? side * 2.4 : b.x, ky: dives ? 0.6 : b.y};
 }
 
 (function selfCheck() {
@@ -101,6 +167,9 @@ function keeper(b, stage, rnd = Math.random) {
   console.assert(outcome({reached: true, x: 0, y: 3}) === 'OVER THE BAR!' && outcome({reached: true, x: 4, y: 1}) === 'WIDE!' && outcome({reached: true, x: 3.6, y: 1}) === 'POST!' && outcome({reached: true, x: 3, y: 0.3}) === 'ON', 'goal frame');
   const first = () => 0, corner = {x: 3.3, y: 0.3, T: clean.T}, mid = {x: 1.8, y: 0.9, T: clean.T};
   console.assert(!keeper(corner, 1, first).saved && keeper(mid, 1, first).saved && !keeper(mid, 1, () => 0.99).saved, 'keeper reach');
+  const body = keeper({x: 0.2, y: 1.1, T: clean.T}, 1, first).pSave, hands = keeper(mid, 1, first).pSave;
+  console.assert(body > 0.9 && hands < body && hands >= 0.25, 'a ball at his hands is saved less often than one at his body');
+  console.assert(keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0).saved === false && keeperVsPanenka({x: 0, y: 1.5}, 1, () => 0.99).saved === true && panenkaDive(9) < panenkaDive(1), 'panenka');
   console.assert(keeper({...corner, T: 0.75}, 1, first).saved, 'slow shot to the corner gets saved');
   const fast = fly(launch(t, c0, 0.7, zero, 2));
   console.assert(fast.T < clean.T * 0.6 && Math.abs(fast.x - 2) < 0.3 && Math.abs(fast.y - 1.2) < 0.3, 'x2 power halves the flight time and stays on target');
@@ -110,7 +179,7 @@ function keeper(b, stage, rnd = Math.random) {
 let best = 1; try { best = +localStorage.getItem('siuBestStage') || 1; } catch (e) {}
 // Items last for the whole game: they carry over between stages and only refill on a restart.
 let items = {power: 3, triple: 3};
-const ITEM_BTN = {power: {x: 10, y: 452, w: 104, h: 34, label: 'POWER'}, triple: {x: 10, y: 492, w: 104, h: 34, label: '3 BALLS'}};
+const ITEM_BTN = {panenka: {x: 10, y: 412, w: 104, h: 34, free: true}, power: {x: 10, y: 452, w: 104, h: 34}, triple: {x: 10, y: 492, w: 104, h: 34}};
 function startStage(stage) { state = {use: {power: false, triple: false}, phase: 'aim', stage, kick: 0, goals: 0, marks: [], msg: '', target: null, contact: null, power: 0, shot: null, charging: false, hover: null}; t0 = performance.now(); }
 // Stage intro clips: a YouTube video (embedded player, not a copy) shown before the stage starts. Skippable.
 const INTRO = {7: '7QIObRjTJUY'};
@@ -122,7 +191,7 @@ function showIntro(videoId, done) {
   frame.src = 'https://www.youtube.com/embed/' + videoId + '?autoplay=1&playsinline=1&rel=0&enablejsapi=1';
   frame.allow = 'autoplay; encrypted-media; picture-in-picture'; frame.title = 'Stage intro video';
   frame.style.cssText = 'border:0;border-radius:12px;height:min(78vh,640px);aspect-ratio:9/16;max-width:94vw;background:#000';
-  const skip = document.createElement('button'); skip.textContent = 'SKIP \u25B6';
+  const skip = document.createElement('button'); skip.textContent = tr('skipBtn');
   skip.style.cssText = 'font:16px "Arial Black",Arial;padding:10px 26px;border-radius:999px;border:2px solid #febe10;background:#00529f;color:#fff;cursor:pointer';
   const close = () => { window.removeEventListener('message', onMsg); wrap.remove(); done(); };
   // The player posts its state once asked; state 0 means the clip finished.
@@ -138,12 +207,13 @@ const SLOW = 1;                                                 // playback spee
 
 function click(px, py, now) {
   const s = state;
+  for (const key in UI_BTN) { const b = UI_BTN[key]; if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) return key === 'lang' ? setLang(lang === 'en' ? 'ko' : 'en') : showHelp(); }
   if (s.phase === 'over') return reset();
   if (s.phase === 'clear') { const next = s.stage + 1; return INTRO[next] ? showIntro(INTRO[next], () => startStage(next)) : startStage(next); }
   if (s.phase === 'perfect') { s.phase = 'clear'; t0 = now; return; }   // skip the bonus scene
   if (!s.charging && ['aim', 'contact', 'power'].includes(s.phase)) for (const key in ITEM_BTN) {
     const b = ITEM_BTN[key];
-    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { if (items[key] > 0) s.use[key] = !s.use[key]; return; }
+    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { if (key === 'panenka') return panenka(now); if (items[key] > 0) s.use[key] = !s.use[key]; return; }
   }
   if (s.phase === 'aim') {
     if (px < GOAL.x - 30 || px > GOAL.x + GOAL.w + 30 || py < GOAL.y - 30 || py > GOAL.y + GOAL.h) return;
@@ -155,6 +225,15 @@ function click(px, py, now) {
     const onBar = px >= BAR.x - 14 && px <= BAR.x + BAR.w + 14 && py >= BAR.y - 30 && py <= BAR.y + BAR.h + 18;
     if (s.phase === 'power' && onBar) { s.charging = true; t0 = now; }                       // the gauge fills only while the gauge itself is held
   }
+}
+// Panenka: no aiming, no gauge. He chips it at the middle straight away.
+function panenka(now) {
+  const s = state, aim = {x: (Math.random() - 0.5) * 0.6, y: 1.5};
+  const b = fly(launch(aim, {x: 0, y: 0.7}, 0.7, Math.random, 12 / V_REF)), res = outcome(b);   // struck underneath so it floats in at chest height
+  const k = keeperVsPanenka(b, s.stage), saved = res === 'ON' && k.saved, goal = res === 'ON' && !saved;
+  s.target = {x: 240 + aim.x * MX, y: GOAL.y + GOAL.h - aim.y * MY}; s.contact = {x: 0, y: 0.9}; s.charging = false;
+  s.shot = {b, k, saved, goal, extra: [], ms: b.T * 1000 * SLOW, kmh: Math.round(12 * 3.6), msg: goal ? 'PANENKA!' : saved ? 'SAVED!' : res};
+  s.phase = 'fly'; t0 = now;
 }
 // Pointer up: the kick goes with whatever the gauge reached.
 function release(now) {
@@ -244,15 +323,23 @@ const GROUND = GOAL.y + GOAL.h, KEEPER_H = 62;                  // goal-line y o
 function drawKeeper(s, now, dt) {
   if (!s.shot) { const x = 240 + Math.sin(now / 420) * 16; shadow(x, GROUND + 1, 20); return sprite(ART.keeper, x, GROUND + 2, KEEPER_H + Math.sin(now / 260) * 1.5); }
   const p = s.phase === 'fly' ? Math.min(1, dt / s.shot.ms) : 1, e = 1 - (1 - p) * (1 - p), k = s.shot.k;
-  if (Math.abs(k.kx) < 0.6) { const x = 240 + k.kx * MX * e; shadow(x, GROUND + 1, 20); return sprite(ART.keeper, x, GROUND + 2, KEEPER_H); }
-  const dir = Math.sign(k.kx), len = 84, hands = 240 + k.kx * MX;          // dive sprite: hands lead by ~0.42 of its length
-  const fall = s.phase === 'fly' ? 0 : Math.min(1, dt / 320);     // after the dive he drops to the turf
-  const top = GROUND - 30 - (Math.max(0.25, k.ky) * MY - 30) * e;
-  const cx = 240 + (hands - dir * len * 0.42 - 240) * e, cy = top + (GROUND - 12 - top) * fall * fall;
+  // Central ball: stay on the line, jumping for a high one. Side ball: low dive, mid-air stretch or upward leap by height.
+  if (Math.abs(k.kx) < 0.6) {
+    const x = 240 + k.kx * MX * e, high = k.ky > 1.45;
+    shadow(x, GROUND + 1, 20);
+    if (high && e > 0.25) return sprite(ART.jump, x, GROUND + 2 - (k.ky - 1.3) * MY * 0.8 * e, 86);
+    return sprite(ART.keeper, x, GROUND + 2, KEEPER_H);
+  }
+  const dir = Math.sign(k.kx), hands = 240 + k.kx * MX, fall = s.phase === 'fly' ? 0 : Math.min(1, dt / 320);
+  const kind = k.ky < 0.7 ? 'low' : k.ky > 1.55 ? 'high' : 'mid', im = kind === 'low' ? ART.low : kind === 'high' ? ART.high : ART.dive;
+  const len = kind === 'high' ? 70 : 84, h = kind === 'high' ? 78 : len * im.naturalHeight / im.naturalWidth, w = h * im.naturalWidth / im.naturalHeight;
+  const lead = kind === 'high' ? 0.36 : 0.42;                              // how far ahead of the sprite centre his hands are
+  const cx = 240 + (hands - dir * w * lead - 240) * e;
+  const top = kind === 'low' ? GROUND - h * 0.35 : kind === 'high' ? GROUND - 36 - (k.ky * MY - 44) * e : GROUND - 30 - (Math.max(0.25, k.ky) * MY - 30) * e;
+  const cy = kind === 'low' ? top : top + (GROUND - 12 - top) * fall * fall;  // after an airborne dive he drops to the turf
   shadow(cx, GROUND + 1, 26);
   if (e < 0.25) return sprite(ART.keeper, cx, GROUND + 2, KEEPER_H);
-  const h = len * ART.dive.naturalHeight / ART.dive.naturalWidth;
-  sprite(ART.dive, cx, cy + h / 2, h, {flip: dir < 0, rot: dir * (0.9 - k.ky) * 0.3});
+  sprite(im, cx, cy + h / 2, h, {flip: dir < 0, rot: kind === 'mid' ? dir * (0.9 - k.ky) * 0.3 : 0});
 }
 // Five out of five: he runs to the goal, the keeper lies flat on the turf and he does ten squats over him.
 const P_RUN = 900, P_LIFT = 350, P_SQUAT = 430, P_REPS = 10, P_END = P_RUN + P_LIFT + P_SQUAT * P_REPS + 500;
@@ -292,8 +379,8 @@ function drawKicker(s, dt) {
 }
 function hud(s) {
   g.fillStyle = 'rgba(4,10,26,.78)'; g.fillRect(0, 0, 480, 54);
-  g.fillStyle = '#febe10'; g.font = '20px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText('STAGE ' + s.stage, 16, 26);
-  g.fillStyle = '#fff'; g.font = '13px Arial'; g.fillText('goals ' + s.goals + ' · need ' + NEED + ' · best stage ' + best, 16, 45);
+  g.fillStyle = '#febe10'; g.font = '20px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText(tr('stage') + ' ' + s.stage, 16, 26);
+  g.fillStyle = '#fff'; g.font = '13px Arial'; g.fillText(tr('hud', s.goals, NEED, best), 16, 45);
   for (let i = 0; i < KICKS; i++) {                           // one ball per kick: plain = scored, crossed = missed, faded = to come
     const x = 300 + i * 34, y = 27, done = i < s.marks.length;
     g.globalAlpha = done ? 1 : 0.3; ball(x, y, 11, 0); g.globalAlpha = 1;
@@ -306,7 +393,7 @@ function hud(s) {
 }
 function itemButtons(s) {
   for (const key in ITEM_BTN) {
-    const b = ITEM_BTN[key], on = s.use[key], left = items[key], cy = b.y + b.h / 2;
+    const b = ITEM_BTN[key], on = s.use[key], left = b.free ? 1 : items[key], cy = b.y + b.h / 2;
     g.globalAlpha = left > 0 ? 1 : 0.45;
     g.fillStyle = on ? '#febe10' : 'rgba(4,10,26,.82)'; rr(b.x, b.y, b.w, b.h, 9); g.fill();
     g.lineWidth = 2; g.strokeStyle = on ? '#fff' : '#febe10'; g.stroke();
@@ -314,13 +401,23 @@ function itemButtons(s) {
       const x = b.x + 15; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.beginPath();
       g.moveTo(x + 3, cy - 11); g.lineTo(x - 6, cy + 2); g.lineTo(x - 1, cy + 2); g.lineTo(x - 4, cy + 11);
       g.lineTo(x + 6, cy - 3); g.lineTo(x + 1, cy - 3); g.closePath(); g.fill();
+    } else if (key === 'panenka') {                              // chip arc
+      g.strokeStyle = '#febe10'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(b.x + 7, cy + 8); g.quadraticCurveTo(b.x + 15, cy - 18, b.x + 23, cy + 8); g.stroke();
+      ball(b.x + 21, cy + 3, 4, 0);
     } else {                                                     // three balls
       ball(b.x + 10, cy + 4, 5, 0); ball(b.x + 20, cy + 4, 5, 0); ball(b.x + 15, cy - 5, 5, 0);
     }
-    g.fillStyle = on ? '#0b1b3a' : '#fff'; g.font = '10px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText(b.label, b.x + 30, cy + 4);
-    g.textAlign = 'right'; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.font = '11px "Arial Black",Arial'; g.fillText('\u00d7' + left, b.x + b.w - 7, cy + 4);
+    g.fillStyle = on ? '#0b1b3a' : '#fff'; g.font = '10px "Arial Black",Arial'; g.textAlign = 'left'; g.fillText(tr(key), b.x + 30, cy + 4);
+    g.textAlign = 'right'; g.fillStyle = on ? '#0b1b3a' : '#febe10'; g.font = '11px "Arial Black",Arial'; if (!b.free) g.fillText('\u00d7' + left, b.x + b.w - 7, cy + 4);
     g.globalAlpha = 1;
   }
+}
+function uiButtons() {
+  const l = UI_BTN.lang, h = UI_BTN.help;
+  g.fillStyle = 'rgba(4,10,26,.82)'; rr(l.x, l.y, l.w, l.h, 12); g.fill(); g.lineWidth = 1.5; g.strokeStyle = '#febe10'; g.stroke();
+  g.font = '11px "Arial Black",Arial'; g.textAlign = 'center'; g.fillStyle = '#fff'; g.fillText(lang === 'en' ? '한국어' : 'EN', l.x + l.w / 2, l.y + 16);
+  g.fillStyle = '#febe10'; rr(h.x, h.y, h.w, h.h, 12); g.fill();
+  g.fillStyle = '#0b1b3a'; g.font = '15px "Arial Black",Arial'; g.fillText('?', h.x + h.w / 2, h.y + 18);
 }
 function hint(text) {
   g.font = '16px "Arial Black",Arial'; g.textAlign = 'center';
@@ -339,7 +436,7 @@ function contactPad(s) {
   g.strokeStyle = 'rgba(254,190,16,.8)'; g.lineWidth = 1.5; g.setLineDash([5, 5]);
   g.beginPath(); g.moveTo(PAD.x - PAD.r, PAD.y); g.lineTo(PAD.x + PAD.r, PAD.y); g.moveTo(PAD.x, PAD.y - PAD.r); g.lineTo(PAD.x, PAD.y + PAD.r); g.stroke(); g.setLineDash([]);
   g.font = '12px Arial'; g.fillStyle = '#dbe5f7'; g.textAlign = 'center';
-  g.fillText('TOP · low  |  SIDE · curl', PAD.x, PAD.y - PAD.r - 8); g.fillText('UNDER · lift', PAD.x, PAD.y + PAD.r + 18);
+  g.fillText(tr('padTop'), PAD.x, PAD.y - PAD.r - 8); g.fillText(tr('padUnder'), PAD.x, PAD.y + PAD.r + 18);
   if (s.contact) { g.fillStyle = '#ef4444'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(PAD.x + s.contact.x * PAD.r, PAD.y + s.contact.y * PAD.r, 8, 0, 7); g.fill(); g.stroke(); }
 }
 function powerBar(v) {
@@ -347,9 +444,9 @@ function powerBar(v) {
   const grd = g.createLinearGradient(BAR.x, 0, BAR.x + BAR.w, 0);
   grd.addColorStop(0, '#3b82f6'); grd.addColorStop(SWEET[0] - .08, '#eab308'); grd.addColorStop(SWEET[0], '#22c55e'); grd.addColorStop(SWEET[1], '#22c55e'); grd.addColorStop(.88, '#f97316'); grd.addColorStop(1, '#ef4444');
   g.fillStyle = grd; rr(BAR.x, BAR.y, BAR.w, BAR.h, 6); g.fill();
-  g.font = '11px Arial'; g.fillStyle = '#dbe5f7'; g.textAlign = 'left'; g.fillText('WEAK', BAR.x, BAR.y - 8);
-  g.textAlign = 'right'; g.fillText('OVER', BAR.x + BAR.w, BAR.y - 8);
-  g.textAlign = 'center'; g.fillStyle = '#86efac'; g.fillText('SWEET', BAR.x + BAR.w * (SWEET[0] + SWEET[1]) / 2, BAR.y - 8);
+  g.font = '11px Arial'; g.fillStyle = '#dbe5f7'; g.textAlign = 'left'; g.fillText(tr('weak'), BAR.x, BAR.y - 8);
+  g.textAlign = 'right'; g.fillText(tr('over'), BAR.x + BAR.w, BAR.y - 8);
+  g.textAlign = 'center'; g.fillStyle = '#86efac'; g.fillText(tr('sweet'), BAR.x + BAR.w * (SWEET[0] + SWEET[1]) / 2, BAR.y - 8);
   const x = BAR.x + BAR.w * v; g.fillStyle = '#fff'; g.strokeStyle = '#111'; g.lineWidth = 2; rr(x - 4, BAR.y - 5, 8, BAR.h + 10, 3); g.fill(); g.stroke();
 }
 
@@ -376,20 +473,20 @@ function draw(now) {
     g.fillStyle = 'rgba(0,0,0,.25)'; g.beginPath(); g.ellipse(q.x, q.ground, q.r, q.r * .3, 0, 0, 7); g.fill(); ball(q.x, q.y, q.r, spin);
   }
   g.restore();
-  hud(s);
+  hud(s); uiButtons();
   if (landed) faceCam(dt - RUN - JUMP);
   if (['aim', 'contact', 'power'].includes(s.phase)) itemButtons(s);
   g.textAlign = 'center';
-  if (s.phase === 'aim') hint('1 · Click where to aim');
-  else if (s.phase === 'contact') { contactPad(s); preview(s, now); powerBar(0); hint('2 · Tap the ball where you want to strike'); }
-  else if (s.phase === 'power') { contactPad(s); preview(s, now); powerBar(gauge(now)); hint(s.charging ? 'Release to shoot' : '3 · Hold the gauge for power'); }
+  if (s.phase === 'aim') hint(tr('aim'));
+  else if (s.phase === 'contact') { contactPad(s); preview(s, now); powerBar(0); hint(tr('tap')); }
+  else if (s.phase === 'power') { contactPad(s); preview(s, now); powerBar(gauge(now)); hint(tr(s.charging ? 'release' : 'hold')); }
   else if (s.phase === 'result') {
     g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)';
     if (!s.shot.goal || landed) {                             // the shout comes when he lands
       const pop = s.shot.goal ? Math.min(1, (dt - RUN - JUMP) / 180) : 1;
-      g.font = Math.round((s.msg.length > 9 ? 38 : 50) * (0.6 + 0.4 * pop)) + 'px "Arial Black",Arial'; g.strokeText(s.msg, 240, 345);
-      g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(s.msg, 240, 345);
-    } else { g.font = '34px "Arial Black",Arial'; g.strokeText('GOAL!', 240, 345); g.fillStyle = '#fff'; g.fillText('GOAL!', 240, 345); }
+      const m = tr(s.msg); g.font = Math.round((m.length > 9 ? 38 : 50) * (0.6 + 0.4 * pop)) + 'px "Arial Black",Arial'; g.strokeText(m, 240, 345);
+      g.fillStyle = s.shot.goal ? '#febe10' : '#fff'; g.fillText(m, 240, 345);
+    } else { g.font = '34px "Arial Black",Arial'; g.strokeText(tr('goal'), 240, 345); g.fillStyle = '#fff'; g.fillText(tr('goal'), 240, 345); }
     g.font = '16px "Arial Black",Arial'; g.fillStyle = '#fff'; g.strokeText(s.shot.kmh + ' km/h', 240, 375); g.fillText(s.shot.kmh + ' km/h', 240, 375);
     if (dt > (s.shot.goal ? RUN + JUMP + 1300 : 1400)) {
       if (s.kick >= KICKS) {
@@ -402,23 +499,23 @@ function draw(now) {
     }
   } else if (s.phase === 'perfect') {
     g.lineWidth = 6; g.strokeStyle = 'rgba(4,10,26,.85)'; g.fillStyle = '#febe10';
-    g.font = '40px "Arial Black",Arial'; g.strokeText('5 / 5  PERFECT!', 240, 330); g.fillText('5 / 5  PERFECT!', 240, 330);
-    if (squat > 0) { g.font = '30px "Arial Black",Arial'; g.fillStyle = '#fff'; g.strokeText('SQUAT ' + squat + ' / ' + P_REPS, 240, 372); g.fillText('SQUAT ' + squat + ' / ' + P_REPS, 240, 372); }
-    g.font = '13px Arial'; g.fillStyle = '#fff'; g.fillText('click to skip', 240, 398);
+    g.font = '40px "Arial Black",Arial'; g.strokeText(tr('perfect'), 240, 330); g.fillText(tr('perfect'), 240, 330);
+    if (squat > 0) { g.font = '30px "Arial Black",Arial'; g.fillStyle = '#fff'; g.strokeText(tr('squat') + ' ' + squat + ' / ' + P_REPS, 240, 372); g.fillText(tr('squat') + ' ' + squat + ' / ' + P_REPS, 240, 372); }
+    g.font = '13px Arial'; g.fillStyle = '#fff'; g.fillText(tr('skip'), 240, 398);
     flashes(now);
     if (dt > P_END) { s.phase = 'clear'; t0 = now; }
   } else if (s.phase === 'over') {
     g.fillStyle = 'rgba(7,15,36,.84)'; g.fillRect(0, 54, 480, 586);
     g.fillStyle = '#febe10'; g.font = '64px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS, 240, 300);
     g.fillStyle = '#fff'; g.font = '24px "Arial Black",Arial';
-    g.fillText('OUT AT STAGE ' + s.stage, 240, 350);
-    g.font = '16px Arial'; g.fillText('Needed ' + NEED + ' goals · click to restart from stage 1', 240, 400);
+    g.fillText(tr('out', s.stage), 240, 350);
+    g.font = '16px Arial'; g.fillText(tr('needed', NEED), 240, 400);
   } else if (s.phase === 'clear') {
     g.fillStyle = 'rgba(7,15,36,.84)'; g.fillRect(0, 54, 480, 586);
-    g.fillStyle = '#febe10'; g.font = '44px "Arial Black",Arial'; g.fillText('STAGE ' + s.stage + ' CLEAR', 240, 290);
-    g.fillStyle = '#fff'; g.font = '24px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS + (s.goals === KICKS ? '  PERFECT!' : ''), 240, 335);
-    g.font = '15px Arial'; g.fillText('Next: keeper reads ' + Math.round(level(s.stage + 1).read * 100) + '% of shots, dives faster, faster gauge', 240, 385);
-    g.font = '16px Arial'; g.fillText('Click for stage ' + (s.stage + 1), 240, 420);
+    g.fillStyle = '#febe10'; g.font = '44px "Arial Black",Arial'; g.fillText(tr('clear', s.stage), 240, 290);
+    g.fillStyle = '#fff'; g.font = '24px "Arial Black",Arial'; g.fillText(s.goals + ' / ' + KICKS + (s.goals === KICKS ? tr('perfectTag') : ''), 240, 335);
+    g.font = '15px Arial'; g.fillText(tr('next', Math.round(level(s.stage + 1).read * 100)), 240, 385);
+    g.font = '16px Arial'; g.fillText(tr('clickNext', s.stage + 1), 240, 420);
   }
   requestAnimationFrame(draw);
 }
@@ -427,7 +524,7 @@ const at = e => { const r = cv.getBoundingClientRect(); return {x: (e.clientX - 
 cv.addEventListener('pointerdown', e => { const q = at(e); try { cv.setPointerCapture(e.pointerId); } catch (_) {} click(q.x, q.y, performance.now()); });
 cv.addEventListener('pointermove', e => { state.hover = at(e); });
 for (const ev of ['pointerup', 'pointercancel']) cv.addEventListener(ev, () => release(performance.now()));
-reset(); requestAnimationFrame(draw);
+reset(); setLang(lang); requestAnimationFrame(draw);
 </script>
 </body>
 </html>
